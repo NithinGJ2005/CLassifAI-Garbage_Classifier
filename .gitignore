@@ -22,3 +22,12 @@ Desktop.ini
 # Temporary files
 *.tmp
 *.log
+
+# Local Colab / audit / evaluation outputs & archives
+src.zip
+*.zip
+colab_artifacts/
+artifacts/audit/
+artifacts/eval/
+external_challenge/
+ood_images/

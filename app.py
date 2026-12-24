@@ -27,10 +27,13 @@ KERAS_MODEL_PATH = Path("artifacts/models/garbage_classifier.keras")
 LEGACY_MODEL_PATH = Path("artifacts/models/garbage_classifier.h5")
 CLASS_NAMES_PATH = Path("artifacts/models/class_names.json")
 METRICS_PATH = Path("artifacts/models/test_metrics.json")
+METADATA_PATH = Path("artifacts/models/model_metadata.json")
 SDG_DIR = Path("assets/sdg")
 
 DEFAULT_CLASS_NAMES = ["cardboard", "glass", "metal", "paper", "plastic", "trash"]
 DEFAULT_CONFIDENCE_THRESHOLD = 65.0
+DEFAULT_AMBIGUITY_MARGIN = 15.0
+DEFAULT_INPUT_SIZE = (224, 224)
 
 # --------------------------------------------------
 # MODEL RESOLUTION & DATA UTILITIES
@@ -55,19 +58,61 @@ def load_class_names():
             pass
     return DEFAULT_CLASS_NAMES
 
-def prepare_image(pil_image):
+def load_model_metadata():
+    """Loads optional model_metadata.json (input size, calibrated threshold, version)."""
+    if METADATA_PATH.exists():
+        try:
+            with open(METADATA_PATH, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            if isinstance(data, dict):
+                return data
+        except Exception:
+            pass
+    return {}
+
+def prepare_image(pil_image, image_size=DEFAULT_INPUT_SIZE):
     """
-    Converts image to RGB, resizes to (224, 224), and applies mobilenet_v2.preprocess_input.
-    Ensures pixel normalization to [-1, 1] is applied exactly once.
+    Converts image to RGB, resizes to target size (default 224x224), and applies
+    mobilenet_v2.preprocess_input. Ensures pixel normalization to [-1, 1] is applied exactly once.
     """
     rgb_img = pil_image.convert("RGB")
-    resized_img = rgb_img.resize((224, 224))
+    target_w, target_h = image_size
+    if rgb_img.size != (target_w, target_h):
+        resized_img = rgb_img.resize((target_w, target_h), Image.Resampling.BILINEAR)
+    else:
+        resized_img = rgb_img
     img_arr = np.array(resized_img, dtype=np.float32)
     preprocessed = preprocess_input(img_arr)
     batch_tensor = np.expand_dims(preprocessed, axis=0)
     return batch_tensor
 
+def get_prediction_summary(prob_vector, class_names, confidence_threshold=DEFAULT_CONFIDENCE_THRESHOLD, margin_threshold=DEFAULT_AMBIGUITY_MARGIN):
+    """Returns predicted class, confidence %, top-2 margin, and uncertainty flags."""
+    probs = np.asarray(prob_vector, dtype=np.float32)
+    order = np.argsort(probs)[::-1]
+    top1_idx = int(order[0])
+    top2_idx = int(order[1]) if len(order) > 1 else top1_idx
+    top1_conf = float(probs[top1_idx] * 100.0)
+    top2_conf = float(probs[top2_idx] * 100.0)
+    margin = top1_conf - top2_conf
+    return {
+        "idx": top1_idx,
+        "prediction": class_names[top1_idx],
+        "confidence": top1_conf,
+        "runner_up": class_names[top2_idx],
+        "runner_up_confidence": top2_conf,
+        "margin": margin,
+        "is_low_confidence": top1_conf < confidence_threshold,
+        "is_ambiguous": margin < margin_threshold,
+    }
+
 CLASS_NAMES = load_class_names()
+MODEL_METADATA = load_model_metadata()
+ACTIVE_INPUT_SIZE = tuple(MODEL_METADATA.get("input_size", list(DEFAULT_INPUT_SIZE)))
+if len(ACTIVE_INPUT_SIZE) != 2:
+    ACTIVE_INPUT_SIZE = DEFAULT_INPUT_SIZE
+CALIBRATED_THRESHOLD = float(MODEL_METADATA.get("recommended_confidence_threshold_pct", DEFAULT_CONFIDENCE_THRESHOLD))
+CALIBRATED_THRESHOLD = max(40.0, min(90.0, CALIBRATED_THRESHOLD))
 
 # --------------------------------------------------
 # STYLING (FULL DARK MODE + RESPONSIVE CARDS)
@@ -364,7 +409,7 @@ with st.sidebar:
         "Low Confidence Warning Threshold (%)",
         min_value=40.0,
         max_value=90.0,
-        value=DEFAULT_CONFIDENCE_THRESHOLD,
+        value=CALIBRATED_THRESHOLD,
         step=5.0,
         help="Alerts the user when model confidence is low, indicating uncertain predictions."
     )
@@ -444,17 +489,19 @@ if uploaded_file and model:
     # --------------------------------------------------
     if classify_btn:
         # Preprocess input (exactly once, converting to RGB and scaling to [-1, 1])
-        batch_tensor = prepare_image(image)
+        batch_tensor = prepare_image(image, image_size=ACTIVE_INPUT_SIZE)
 
         # Predict
         preds = model.predict(batch_tensor, verbose=0)
-        idx = int(np.argmax(preds[0]))
-        prediction = CLASS_NAMES[idx]
-        confidence = float(preds[0][idx] * 100)
+        summary = get_prediction_summary(preds[0], CLASS_NAMES, confidence_threshold=confidence_threshold)
+        idx = summary["idx"]
+        prediction = summary["prediction"]
+        confidence = summary["confidence"]
 
         sdgs = SDG_MAPPING.get(prediction, [])
         impact = IMPACT_MAPPING.get(prediction, [])
-        is_low_confidence = confidence < confidence_threshold
+        is_low_confidence = summary["is_low_confidence"]
+        is_ambiguous = summary["is_ambiguous"]
 
         # --------------------------------------------------
         # MIDDLE: RESULT & SDGs
@@ -479,9 +526,18 @@ if uploaded_file and model:
             if is_low_confidence:
                 st.markdown(f"""
                 <div class="warning-box">
-                    ⚠️ <b>Low Confidence Prediction ({confidence:.1f}% &lt; {confidence_threshold:.0f}% threshold)</b><br>
+                    ⚠️ <b>Low Confidence / Possible Unsupported Image ({confidence:.1f}% &lt; {confidence_threshold:.0f}% threshold)</b><br>
                     The model is uncertain about this classification. The item might be partially obscured, 
-                    contain mixed materials, or have unusual lighting. Please verify manually.
+                    contain mixed materials, have unusual lighting, or fall outside the 6 waste categories. Please verify manually.
+                </div>
+                """, unsafe_allow_html=True)
+            elif is_ambiguous:
+                st.markdown(f"""
+                <div class="warning-box">
+                    ⚠️ <b>Closely Contested Prediction</b><br>
+                    Top choice <b>{prediction.capitalize()} ({confidence:.1f}%)</b> is close to 
+                    <b>{summary['runner_up'].capitalize()} ({summary['runner_up_confidence']:.1f}%)</b>. 
+                    Please double-check the material type.
                 </div>
                 """, unsafe_allow_html=True)
 

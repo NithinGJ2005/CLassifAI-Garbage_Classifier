@@ -3,7 +3,7 @@
 [![Streamlit App](https://static.streamlit.io/badges/streamlit_badge_black_white.svg)](https://classif-ai-a-garbage-classifier-app.streamlit.app/)
 [![Python](https://img.shields.io/badge/Python-3.10+-blue.svg)](https://www.python.org/)
 [![TensorFlow](https://img.shields.io/badge/TensorFlow-2.15+-orange.svg)](https://www.tensorflow.org/)
-[![Tests](https://img.shields.io/badge/Tests-20%20Passed-brightgreen.svg)](#running-unit-tests)
+[![Tests](https://img.shields.io/badge/Tests-Unit%20Suite%20Included-brightgreen.svg)](#running-unit-tests)
 [![Accuracy](https://img.shields.io/badge/Test%20Accuracy-82.67%25-success.svg)](#model-architecture--held-out-benchmark-results)
 [![License](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
@@ -136,18 +136,20 @@ The application will launch in your default browser at `http://localhost:8501`.
 
 ---
 
-## Model Retraining Workflow (Google Colab)
+## Model Retraining & Improvement Pipeline v2 (Google Colab)
 
-ClassifAI provides a complete, reproducible retraining pipeline designed for free Google Colab T4 GPU environments:
+ClassifAI includes a complete, reproducible **v2 ML lifecycle pipeline** designed for free Google Colab T4 GPU environments. The current production baseline metrics above (**82.67% test accuracy / 0.8264 Macro-F1**) remain unchanged until the v2 Colab run is completed and approved.
 
-* **Retraining Notebook:** [`notebooks/ClassifAI_MobileNetV2_Colab.ipynb`](notebooks/ClassifAI_MobileNetV2_Colab.ipynb)
+* **Self-Contained Colab Notebook:** [`notebooks/ClassifAI_MobileNetV2_Colab.ipynb`](notebooks/ClassifAI_MobileNetV2_Colab.ipynb) (embeds `src/` automatically — zero extra uploads needed)
+* **Technical Audit Report:** [`TECHNICAL_AUDIT_REPORT.md`](TECHNICAL_AUDIT_REPORT.md) (documents generator exhaustion bug fix, `[0, 255]` augmentation ordering fix, and confusion patterns)
+* **Model Improvement Report:** [`MODEL_IMPROVEMENT_REPORT.md`](MODEL_IMPROVEMENT_REPORT.md) (staged experiment plan & next steps)
 * **Step-by-Step Retraining Guide:** [`TRAINING_IN_COLAB.md`](TRAINING_IN_COLAB.md)
 * **Dataset:** [TrashBusters/combined](https://huggingface.co/datasets/TrashBusters/combined) (20,894 train, 4,477 validation, 4,478 test images)
 
 ### Running in Colab:
 1. Upload `notebooks/ClassifAI_MobileNetV2_Colab.ipynb` to [Google Colab](https://colab.research.google.com/).
 2. Enable GPU: **Runtime** > **Change runtime type** > **T4 GPU**.
-3. Run all cells sequentially. The notebook handles dataset download, two-phase training, validation-based model selection, held-out test evaluation, and generates export-ready artifacts into `artifacts/models/`.
+3. Run all cells sequentially. Cell 1.3 automatically extracts the embedded `src/` modules and executes full 29.8k-image auditing, duplicate detection (SHA-256 / pHash / dHash), staged MobileNetV2 experiments, bias-variance analysis, calibration, robustness evaluation, and artifact export (`classifai_trained_artifacts.zip`).
 
 ---
 
@@ -163,7 +165,9 @@ python -m unittest discover tests
 - **`tests/test_preprocessing.py`:** Validates image resizing to $(224, 224)$, conversion to RGB, and single-pass MobileNetV2 normalization $[-1, 1]$.
 - **`tests/test_class_mapping.py`:** Enforces immutable 6-class alphabetical taxonomy and validates all SDG and Carbon Impact dictionary mappings.
 - **`tests/test_model_pipeline.py`:** Tests `.keras` primary and `.h5` fallback resolution, missing model handling, and confidence threshold warnings.
-- **`tests/test_notebook_structure.py`:** Validates JSON structure, required markdown anchors, code cells, and random seed consistency in the Colab notebook.
+- **`tests/test_dataset_audit.py`:** Tests SHA-256/dHash/Hamming utilities, class imbalance ratio, exact & near-duplicate cross-split detection, and augmentation preset conversions.
+- **`tests/test_experiment_and_diagnostics.py`:** Tests dead-epoch and overfitting detection, validation-only experiment selection, and v2 notebook completeness.
+- **`tests/test_notebook_structure.py`:** Validates JSON structure, GPU metadata, and required code symbols across the Colab notebook and `src/training/model_builder.py`.
 
 ---
 
@@ -200,17 +204,31 @@ ClassifAI/
 │       ├── sdg_13.png                      # SDG 13: Climate Action
 │       ├── sdg_14.png                      # SDG 14: Life Below Water
 │       └── sdg_15.png                      # SDG 15: Life on Land
+├── src/                                    # Modular ML lifecycle package
+│   ├── data/                               # Preprocessing, augmentation, tf.data loader, full audit
+│   ├── training/                           # MobileNetV2 builder, trainer, experiment manager
+│   └── evaluation/                         # Metrics, calibration, robustness, error analysis
+├── scripts/                                # CLI scripts for audit, duplicates, labels, evaluation
+│   ├── audit_dataset.py
+│   ├── detect_duplicates.py
+│   ├── inspect_labels.py
+│   ├── evaluate_model.py
+│   └── analyze_misclassifications.py
 ├── notebooks/
-│   └── ClassifAI_MobileNetV2_Colab.ipynb   # Complete Colab retraining notebook
+│   └── ClassifAI_MobileNetV2_Colab.ipynb   # Self-contained Colab T4 GPU v2 pipeline
 ├── tests/
 │   ├── __init__.py
 │   ├── test_preprocessing.py               # Preprocessing & normalization unit tests
 │   ├── test_class_mapping.py               # Class taxonomy & SDG mapping unit tests
 │   ├── test_model_pipeline.py              # Model fallback & threshold unit tests
+│   ├── test_dataset_audit.py               # Integrity, hashing & duplicate detection tests
+│   ├── test_experiment_and_diagnostics.py  # Bias-variance, experiment tracker & v2 notebook tests
 │   └── test_notebook_structure.py          # Colab notebook cell integrity tests
 ├── app.py                                  # Main Streamlit web application
 ├── requirements.txt                        # Application runtime dependencies
-├── TRAINING_IN_COLAB.md                    # Detailed Google Colab retraining guide
+├── TECHNICAL_AUDIT_REPORT.md               # Pre-training technical audit & bug root causes
+├── MODEL_IMPROVEMENT_REPORT.md             # Staged improvement plan & next steps
+├── TRAINING_IN_COLAB.md                    # Detailed Google Colab v2 retraining guide
 ├── implementation_plan.md                  # Project roadmap & implementation specifications
 ├── LICENSE                                 # MIT License
 └── README.md                               # Project documentation

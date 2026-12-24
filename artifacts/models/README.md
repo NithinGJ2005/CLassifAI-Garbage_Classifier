@@ -11,6 +11,7 @@ artifacts/models/
 ├── garbage_classifier.keras       # [Preferred] Retrained MobileNetV2 in Keras v3 format
 ├── garbage_classifier.h5          # [Fallback] Legacy MobileNetV2 model in HDF5 format
 ├── class_names.json               # [Optional] Authoritative class mapping
+├── model_metadata.json            # [Optional] Input size & validation-calibrated warning threshold
 ├── test_metrics.json              # [Optional] Held-out test evaluation results
 └── README.md                      # This documentation
 ```
