@@ -344,28 +344,35 @@ p, .stMarkdown, li, span, label {
 }
 .brand-left {
     display: flex;
-    align-items: baseline;
-    gap: 12px;
+    align-items: center;
+    gap: 10px;
     flex-wrap: wrap;
 }
-.brand-mark {
-    display: inline-block;
-    width: 10px;
-    height: 10px;
-    border-radius: 999px;
-    background-color: var(--emerald);
-    margin-right: 2px;
+.brand-leaf {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
 }
 .brand-name {
-    font-size: 19px;
-    font-weight: 700;
-    letter-spacing: -0.02em;
+    font-size: 23px;
+    font-weight: 750;
+    font-style: italic;
+    letter-spacing: -0.025em;
     color: var(--forest);
+    line-height: 1;
+}
+.brand-name .brand-ai {
+    color: var(--emerald);
 }
 .brand-tagline {
-    font-size: 13.5px;
-    font-style: italic;
+    font-size: 12px;
+    font-style: normal;
+    font-weight: 400;
     color: var(--muted);
+    letter-spacing: 0.01em;
+    margin-left: 2px;
+    padding-top: 4px;
 }
 
 /* Hero Section */
@@ -908,8 +915,13 @@ st.markdown(
     """
 <div class="brand-bar">
     <div class="brand-left">
-        <span class="brand-mark"></span>
-        <span class="brand-name">ClassifAI</span>
+        <span class="brand-leaf" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <path d="M19.5 4.5C13 4.5 6.5 7.2 5 14.2C4.7 15.6 4.7 17.1 5.1 18.5C6.5 18.9 8 18.9 9.4 18.6C16.4 17.1 19.5 10.6 19.5 4.5Z" fill="#268568"/>
+                <path d="M5.2 18.6C8.5 14.2 12.2 11 16.5 8.2" stroke="#FAFAF7" stroke-width="1.6" stroke-linecap="round"/>
+            </svg>
+        </span>
+        <span class="brand-name">Classif<span class="brand-ai">AI</span></span>
         <span class="brand-tagline">Intelligence for a cleaner tomorrow.</span>
     </div>
 </div>
