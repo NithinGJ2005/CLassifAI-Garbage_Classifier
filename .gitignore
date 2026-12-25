@@ -31,3 +31,4 @@ artifacts/audit/
 artifacts/eval/
 external_challenge/
 ood_images/
+artifacts/models/*_backup.keras

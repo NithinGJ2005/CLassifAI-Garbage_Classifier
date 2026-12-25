@@ -425,15 +425,31 @@ with st.sidebar:
         try:
             with open(METRICS_PATH, "r", encoding="utf-8") as f:
                 m_data = json.load(f)
+            dedup_path = Path("artifacts/models/test_metrics_deduplicated.json")
+            dedup_data = None
+            if dedup_path.exists():
+                with open(dedup_path, "r", encoding="utf-8") as f:
+                    dedup_data = json.load(f)
             st.markdown("---")
             with st.expander("📊 Held-Out Test Evaluation", expanded=False):
                 acc_val = m_data.get("overall_accuracy", 0) * 100
                 f1_val = m_data.get("macro_f1", 0)
-                lat_val = m_data.get("average_latency_ms_per_image", 0)
-                st.metric("Test Accuracy", f"{acc_val:.2f}%")
+                lat_info = m_data.get("latency", {}) if isinstance(m_data.get("latency"), dict) else {}
+                lat_val = m_data.get("average_latency_ms_per_image", lat_info.get("batch_mean_ms_per_image", lat_info.get("single_image_mean_ms", 0)))
+                st.metric("Official Test Accuracy", f"{acc_val:.2f}%")
+                if dedup_data:
+                    d_acc = dedup_data.get("overall_accuracy", 0) * 100
+                    d_n = dedup_data.get("num_samples", 0)
+                    st.metric("Deduplicated Unseen Acc", f"{d_acc:.2f}%")
                 st.metric("Macro F1-Score", f"{f1_val:.4f}")
-                st.metric("Inference Latency", f"{lat_val:.2f} ms")
-                st.caption(f"Architecture: {m_data.get('selected_model', 'Trained Model')} evaluated on 4,478 unseen test images.")
+                st.metric("Batch Latency / Image", f"{lat_val:.2f} ms")
+                n_official = m_data.get("num_samples", 4478)
+                caption_txt = f"Model: {m_data.get('selected_model', 'Trained Model')} on {n_official:,} official test images"
+                if dedup_data:
+                    caption_txt += f" ({dedup_data.get('num_samples', 0):,} strictly unseen after dedup)."
+                else:
+                    caption_txt += "."
+                st.caption(caption_txt)
         except Exception:
             pass
 

@@ -4,7 +4,11 @@
 **Repository:** `NithinGJ2005/CLassifAI-Garbage_Classifier`  
 **Primary Dataset:** [`TrashBusters/combined`](https://huggingface.co/datasets/TrashBusters/combined) (20,894 train / 4,477 validation / 4,478 test)  
 **Baseline Model:** MobileNetV2 (ImageNet weights, Phase 2 Fine-Tuned Top 30 Layers)  
-**Status:** Pre-training audit complete. **No new model training has been executed yet** — all improvements below are ready to be executed in Google Colab (T4 GPU).
+**Status:** Audit complete, fixes implemented, **V2 Kaggle training completed & integrated (`exp05_moderate_aug_top40_smooth`)**.  
+- **Previous V1 Official Test:** `82.67%` accuracy / `0.8264` Macro-F1  
+- **New V2 Official Test (n=4,478):** **`90.80%`** accuracy / **`0.9079`** Macro-F1 (`+8.13 pp`)  
+- **New V2 Deduplicated Unseen Test (n=3,278):** **`87.74%`** accuracy / **`0.8797`** Macro-F1  
+- **Confirmed Cross-Split Leakage (Full 29,849-Image Audit):** `1,143 / 4,477` (`25.5%`) validation and `1,200 / 4,478` (`26.8%`) test images are exact SHA-256 duplicates of training images. See [MODEL_IMPROVEMENT_REPORT.md](MODEL_IMPROVEMENT_REPORT.md) for full V2 results.
 
 ---
 

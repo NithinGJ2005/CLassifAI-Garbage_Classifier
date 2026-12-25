@@ -1,0 +1,19 @@
+{
+  "total_logged_epochs": 35,
+  "valid_epochs": 35,
+  "dead_epochs": [],
+  "best_val_loss_epoch": 34,
+  "best_val_loss": 0.54459,
+  "best_val_acc_epoch": 30,
+  "best_val_acc": 0.91155,
+  "best_val_macro_f1_epoch": 30,
+  "best_val_macro_f1": 0.91117,
+  "overfit_onset_epoch": null,
+  "final_train_acc": 0.98813,
+  "final_val_acc": 0.91132,
+  "final_acc_gap_train_minus_val": 0.07681,
+  "final_loss_gap_val_minus_train": 0.15801,
+  "acc_gap_at_best_val_loss": 0.07657,
+  "diagnosis": "balanced_generalization",
+  "interpretation": "Training and validation metrics track closely with a modest generalization gap."
+}

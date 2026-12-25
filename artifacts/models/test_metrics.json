@@ -1,49 +1,240 @@
 {
-    "selected_model": "Phase 2 Fine-Tuned",
-    "test_loss": 0.5003091096878052,
-    "overall_accuracy": 0.8267083764076233,
-    "balanced_accuracy": 0.8269981684981684,
-    "macro_precision": 0.8267242456562269,
-    "macro_recall": 0.8269981684981684,
-    "macro_f1": 0.8264019834585542,
-    "weighted_f1": 0.826171125798386,
-    "average_latency_ms_per_image": 6.841677437935557,
-    "per_class": {
-        "cardboard": {
-            "precision": 0.8611481975967957,
-            "recall": 0.885989010989011,
-            "f1_score": 0.8733920108327691,
-            "support": 728
-        },
-        "glass": {
-            "precision": 0.8668478260869565,
-            "recall": 0.8506666666666667,
-            "f1_score": 0.8586810228802153,
-            "support": 750
-        },
-        "metal": {
-            "precision": 0.8051470588235294,
-            "recall": 0.876,
-            "f1_score": 0.8390804597701149,
-            "support": 750
-        },
-        "paper": {
-            "precision": 0.7935222672064778,
-            "recall": 0.784,
-            "f1_score": 0.7887323943661971,
-            "support": 750
-        },
-        "plastic": {
-            "precision": 0.7885714285714286,
-            "recall": 0.736,
-            "f1_score": 0.7613793103448275,
-            "support": 750
-        },
-        "trash": {
-            "precision": 0.845108695652174,
-            "recall": 0.8293333333333334,
-            "f1_score": 0.8371467025572006,
-            "support": 750
-        }
+  "num_samples": 4478,
+  "overall_accuracy": 0.9079946404644931,
+  "balanced_accuracy": 0.9082094017094017,
+  "macro_precision": 0.9077487053699337,
+  "macro_recall": 0.9082094017094017,
+  "macro_f1": 0.9078867975747391,
+  "weighted_precision": 0.9076749089044563,
+  "weighted_recall": 0.9079946404644931,
+  "weighted_f1": 0.9077431791483442,
+  "log_loss": 0.2978105618591276,
+  "test_loss": 0.2978105618591276,
+  "per_class": {
+    "cardboard": {
+      "precision": 0.9227696404793608,
+      "recall": 0.9519230769230769,
+      "f1_score": 0.9371196754563894,
+      "support": 728,
+      "tp": 693,
+      "fp": 58,
+      "fn": 35
+    },
+    "glass": {
+      "precision": 0.9414893617021277,
+      "recall": 0.944,
+      "f1_score": 0.9427430093209055,
+      "support": 750,
+      "tp": 708,
+      "fp": 44,
+      "fn": 42
+    },
+    "metal": {
+      "precision": 0.9239842726081258,
+      "recall": 0.94,
+      "f1_score": 0.9319233311302049,
+      "support": 750,
+      "tp": 705,
+      "fp": 58,
+      "fn": 45
+    },
+    "paper": {
+      "precision": 0.8858321870701513,
+      "recall": 0.8586666666666667,
+      "f1_score": 0.8720379146919431,
+      "support": 750,
+      "tp": 644,
+      "fp": 83,
+      "fn": 106
+    },
+    "plastic": {
+      "precision": 0.8667563930013459,
+      "recall": 0.8586666666666667,
+      "f1_score": 0.8626925653047556,
+      "support": 750,
+      "tp": 644,
+      "fp": 99,
+      "fn": 106
+    },
+    "trash": {
+      "precision": 0.9056603773584906,
+      "recall": 0.896,
+      "f1_score": 0.900804289544236,
+      "support": 750,
+      "tp": 672,
+      "fp": 70,
+      "fn": 78
     }
+  },
+  "confusion_matrix": [
+    [
+      693,
+      2,
+      8,
+      14,
+      4,
+      7
+    ],
+    [
+      1,
+      708,
+      11,
+      2,
+      25,
+      3
+    ],
+    [
+      2,
+      7,
+      705,
+      15,
+      10,
+      11
+    ],
+    [
+      34,
+      4,
+      13,
+      644,
+      31,
+      24
+    ],
+    [
+      9,
+      23,
+      17,
+      32,
+      644,
+      25
+    ],
+    [
+      12,
+      8,
+      9,
+      20,
+      29,
+      672
+    ]
+  ],
+  "normalized_confusion_matrix": [
+    [
+      0.9519230769230769,
+      0.0027472527472527475,
+      0.01098901098901099,
+      0.019230769230769232,
+      0.005494505494505495,
+      0.009615384615384616
+    ],
+    [
+      0.0013333333333333333,
+      0.944,
+      0.014666666666666666,
+      0.0026666666666666666,
+      0.03333333333333333,
+      0.004
+    ],
+    [
+      0.0026666666666666666,
+      0.009333333333333334,
+      0.94,
+      0.02,
+      0.013333333333333334,
+      0.014666666666666666
+    ],
+    [
+      0.04533333333333334,
+      0.005333333333333333,
+      0.017333333333333333,
+      0.8586666666666667,
+      0.04133333333333333,
+      0.032
+    ],
+    [
+      0.012,
+      0.030666666666666665,
+      0.02266666666666667,
+      0.042666666666666665,
+      0.8586666666666667,
+      0.03333333333333333
+    ],
+    [
+      0.016,
+      0.010666666666666666,
+      0.012,
+      0.02666666666666667,
+      0.03866666666666667,
+      0.896
+    ]
+  ],
+  "selected_model": "exp05_moderate_aug_top40_smooth",
+  "top_confusions": [
+    {
+      "true_class": "paper",
+      "predicted_class": "cardboard",
+      "count": 34,
+      "pct_of_true_class": 4.53
+    },
+    {
+      "true_class": "plastic",
+      "predicted_class": "paper",
+      "count": 32,
+      "pct_of_true_class": 4.27
+    },
+    {
+      "true_class": "paper",
+      "predicted_class": "plastic",
+      "count": 31,
+      "pct_of_true_class": 4.13
+    },
+    {
+      "true_class": "trash",
+      "predicted_class": "plastic",
+      "count": 29,
+      "pct_of_true_class": 3.87
+    },
+    {
+      "true_class": "glass",
+      "predicted_class": "plastic",
+      "count": 25,
+      "pct_of_true_class": 3.33
+    },
+    {
+      "true_class": "plastic",
+      "predicted_class": "trash",
+      "count": 25,
+      "pct_of_true_class": 3.33
+    },
+    {
+      "true_class": "paper",
+      "predicted_class": "trash",
+      "count": 24,
+      "pct_of_true_class": 3.2
+    },
+    {
+      "true_class": "plastic",
+      "predicted_class": "glass",
+      "count": 23,
+      "pct_of_true_class": 3.07
+    },
+    {
+      "true_class": "trash",
+      "predicted_class": "paper",
+      "count": 20,
+      "pct_of_true_class": 2.67
+    },
+    {
+      "true_class": "plastic",
+      "predicted_class": "metal",
+      "count": 17,
+      "pct_of_true_class": 2.27
+    }
+  ],
+  "latency": {
+    "single_image_mean_ms": 144.791,
+    "single_image_median_ms": 144.062,
+    "single_image_p95_ms": 149.398,
+    "batch_size": 32,
+    "batch_mean_ms_per_image": 5.595,
+    "model_file_size_mb": 10.43
+  }
 }

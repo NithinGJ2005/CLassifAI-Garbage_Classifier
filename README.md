@@ -4,7 +4,8 @@
 [![Python](https://img.shields.io/badge/Python-3.10+-blue.svg)](https://www.python.org/)
 [![TensorFlow](https://img.shields.io/badge/TensorFlow-2.15+-orange.svg)](https://www.tensorflow.org/)
 [![Tests](https://img.shields.io/badge/Tests-Unit%20Suite%20Included-brightgreen.svg)](#running-unit-tests)
-[![Accuracy](https://img.shields.io/badge/Test%20Accuracy-82.67%25-success.svg)](#model-architecture--held-out-benchmark-results)
+[![Accuracy](https://img.shields.io/badge/Official%20Test%20Accuracy-90.80%25-success.svg)](#model-architecture--held-out-benchmark-results)
+[![Deduplicated](https://img.shields.io/badge/Dedup%20Unseen%20Accuracy-87.74%25-blue.svg)](#model-architecture--held-out-benchmark-results)
 [![License](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
 > **"Turning Trash into Data for a Greener Planet."**
@@ -28,7 +29,7 @@
 * **MobileNetV2 Architecture:** Employs an ImageNet-pretrained MobileNetV2 backbone fine-tuned on the harmonized `TrashBusters/combined` dataset (29,849 images).
 * **Model Resolution Hierarchy:** Automatically prioritizes modern `.keras` weights (`garbage_classifier.keras`) with a seamless fallback to legacy `.h5` models (`garbage_classifier.h5`).
 * **Low-Confidence Warning System:** User-adjustable threshold slider (40%–90%, default 65%) that flags borderline classifications to prevent contamination in recycling streams.
-* **In-App Evaluation Dashboard:** Real-time sidebar expander displaying test accuracy (82.67%), Macro F1-score (0.8264), and inference latency (~6.84 ms).
+* **In-App Evaluation Dashboard:** Real-time sidebar expander displaying official test accuracy (**90.80%**), strictly deduplicated unseen accuracy (**87.74%**), Macro F1-score (**0.9079**), and batch inference latency (**5.60 ms/image**).
 * **Eco & Climate Insights:** Calculates potential CO₂ reductions achieved through recycling each classified material.
 * **SDG Visual Mapping:** Visual badges displaying alignment with United Nations Sustainable Development Goals.
 * **Modern High-Contrast UI:** Full dark mode with a responsive three-column layout, custom cards, and styled file uploader.
@@ -45,35 +46,45 @@
 
 ## Model Architecture & Held-Out Benchmark Results
 
-The model was retrained on the **Waste Classification Harmonized Dataset** ([`TrashBusters/combined`](https://huggingface.co/datasets/TrashBusters/combined)) using a two-phase transfer learning and fine-tuning strategy:
-1. **Phase 1 (Feature Extraction):** MobileNetV2 backbone frozen; trained custom Dense(256) + Dropout(0.5) + Softmax(6) head with Adam ($\text{lr}=10^{-3}$).
-2. **Phase 2 (Fine-Tuning):** Unfroze the top 30 layers with frozen BatchNormalization layers using low learning rate Adam ($\text{lr}=10^{-5}$).
+The production V2 model (**`exp05_moderate_aug_top40_smooth`**) is built on **MobileNetV2** (ImageNet pretrained, `224 × 224 × 3`, **`10.43 MB`** file size) trained on [`TrashBusters/combined`](https://huggingface.co/datasets/TrashBusters/combined) using a bug-fixed two-phase transfer learning pipeline:
+1. **Phase 1 (Feature Extraction, 20 epochs):** MobileNetV2 backbone frozen; trained `GAP → Dense(256, relu, L2=1e-4) → Dropout(0.4) → Dense(6, softmax)` with Adam (`lr=1e-3`), CosineDecay, and **Label Smoothing (`0.05`)**.
+2. **Phase 2 (Fine-Tuning, 15 epochs):** Unfroze the top **40 layers** with all **52 BatchNormalization layers kept frozen** using Adam (`lr=3e-5`), CosineDecay, and realistic moderate augmentation (`±15.1°` rotation, horizontal flip, zoom `±10%`, translation `±6%`, contrast `±12%`, brightness `±10%` applied in `[0, 255]` space before MobileNetV2 normalization).
 
-### Overall Test Split Performance (4,478 Unseen Images)
+> **Data Leakage Transparency:** Our full-dataset SHA-256 audit discovered that **1,200 / 4,478 (26.8%)** official test images (and **1,143 / 4,477, 25.5%** validation images) are exact resized pixel duplicates of training images in `TrashBusters/combined`. Below we report **both** the official test split (for direct comparison against the legacy **82.67%** baseline) **and** a strictly deduplicated unseen subset (**3,278 images** with zero exact train↔test overlap).
 
-| Metric | Score |
-| :--- | :--- |
-| **Test Accuracy** | **82.67%** |
-| **Balanced Accuracy** | **82.70%** |
-| **Macro Precision** | **0.8267** |
-| **Macro Recall** | **0.8270** |
-| **Macro F1-Score** | **0.8264** |
-| **Weighted F1-Score** | **0.8262** |
-| **Test Loss** | **0.5003** |
-| **Average Inference Latency** | **6.84 ms / image** |
+### Overall Benchmark Comparison
 
-### Per-Class Evaluation Breakdown
-
-| Waste Class | Precision | Recall | F1-Score | Held-Out Support |
+| Metric | Legacy V1 Baseline (Official, n=4,478) | **ClassifAI V2 (Official, n=4,478)** | **V2 vs V1 Delta** | **ClassifAI V2 (Deduplicated Unseen, n=3,278)** |
 | :--- | :---: | :---: | :---: | :---: |
-| **Cardboard** | 86.11% | 88.60% | **0.8734** | 728 images |
-| **Glass** | 86.68% | 85.07% | **0.8587** | 750 images |
-| **Metal** | 80.51% | 87.60% | **0.8391** | 750 images |
-| **Paper** | 79.35% | 78.40% | **0.7887** | 750 images |
-| **Plastic** | 78.86% | 73.60% | **0.7614** | 750 images |
-| **Trash (General)** | 84.51% | 82.93% | **0.8371** | 750 images |
+| **Test Accuracy** | 82.67% | **90.80%** | **+8.13 pp** | **87.74%** |
+| **Balanced Accuracy** | 82.70% | **90.82%** | **+8.12 pp** | **88.19%** |
+| **Macro Precision** | 0.8267 | **0.9077** | **+0.0810** | **0.8778** |
+| **Macro Recall** | 0.8270 | **0.9082** | **+0.0812** | **0.8819** |
+| **Macro F1-Score** | 0.8264 | **0.9079** | **+0.0815** | **0.8797** |
+| **Weighted F1-Score** | 0.8262 | **0.9077** | **+0.0815** | **0.8771** |
+| **Log Loss** | 0.5003 | **0.2978** | **−40.5%** | **0.3757** |
+| **Test ECE (uncalibrated / T=0.8)** | — | **0.0319 / 0.0091** | — | — |
+| **Model File Size** | ~24.5 MB (old `.keras`) | **10.43 MB** | **−57%** | **10.43 MB** |
+| **Inference Latency** | 6.84 ms/image | **5.60 ms/img (batch 32) / 144.79 ms (single eager)** | — | — |
 
-Evaluation plots, including the [Confusion Matrix](artifacts/models/confusion_matrix.png), [Training Curves](artifacts/models/training_curves.png), and [Class Distribution](artifacts/models/class_distribution.png), are saved in `artifacts/models/`.
+### Per-Class Recall & F1 Breakdown
+
+| Waste Class | V1 Recall (Official) | **V2 Recall (Official)** | **Recall Gain** | V2 F1 (Official) | **V2 Recall (Dedup Unseen)** | Dedup Support |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Cardboard** | 88.60% | **95.19%** | **+6.59 pp** | 0.9371 | 91.46% | 410 |
+| **Glass** | 85.07% | **94.40%** | **+9.33 pp** | 0.9427 | 90.32% | 403 |
+| **Metal** | 87.60% | **94.00%** | **+6.40 pp** | 0.9319 | 92.32% | 547 |
+| **Paper** | 78.40% | **85.87%** | **+7.47 pp** | 0.8720 | 83.06% | 614 |
+| **Plastic** | 73.60% | **85.87%** | **+12.27 pp** | 0.8627 | 83.65% | 636 |
+| **Trash (General)** | 82.93% | **89.60%** | **+6.67 pp** | 0.9008 | 88.32% | 668 |
+
+### Robustness & Known Limitations
+- **Controlled Robustness (n=500 test images, clean=92.00%):** Low contrast (`92.2%`), low brightness (`91.4%`), high contrast (`90.8%`), JPEG q=30 (`90.6%`), rotation 15° (`89.4%`), low res 96px (`89.2%`), mild blur (`88.6%`). Largest sensitivities: **high brightness ×1.35 (`85.2%`, −6.8 pp)**, mild noise std=10 (`86.6%`, −5.4 pp), and center occlusion 25% (`86.8%`, −5.2 pp).
+- **Source Consistency (Official Test):** `trashnet` **94.05%**, `garbage_dataset` **92.95%**, `household_garbage` **90.36%**, `tricascade` **89.74%**.
+- **Default Confidence Threshold:** Set to **65%** (`94.82%` accepted accuracy, `8.95%` flagged uncertain, FRR `4.92%`).
+- **Known Limitations:** Paper↔Cardboard and Plastic↔Paper/Trash remain the hardest boundaries; `exp05` shows a `+7.68 pp` train−val accuracy gap (`98.81%` train vs `91.13%` val) indicating mild variance; an external real-world photo challenge set has not yet been collected.
+
+Evaluation plots ([Confusion Matrix](artifacts/models/confusion_matrix.png), [Normalized Confusion Matrix](artifacts/models/normalized_confusion_matrix.png), [Training Curves](artifacts/models/training_curves.png), [Reliability Diagram](artifacts/models/reliability_diagram.png), and [Class Distribution](artifacts/models/class_distribution.png)) and full CSV/JSON reports are saved in `artifacts/models/`.
 
 ---
 
@@ -136,20 +147,16 @@ The application will launch in your default browser at `http://localhost:8501`.
 
 ---
 
-## Model Retraining & Improvement Pipeline v2 (Google Colab)
+## Model Retraining & Improvement Pipeline v2 (Kaggle / Colab)
 
-ClassifAI includes a complete, reproducible **v2 ML lifecycle pipeline** designed for free Google Colab T4 GPU environments. The current production baseline metrics above (**82.67% test accuracy / 0.8264 Macro-F1**) remain unchanged until the v2 Colab run is completed and approved.
+ClassifAI V2 (`exp05_moderate_aug_top40_smooth`) is now integrated as the default production model (**90.80%** official test accuracy / **87.74%** strictly deduplicated unseen accuracy / **0.9079** Macro-F1). The previous V1 `.keras` model is backed up locally as `garbage_classifier_v1_backup.keras` (ignored by Git), and `garbage_classifier.h5` remains available as a fallback.
 
-* **Self-Contained Colab Notebook:** [`notebooks/ClassifAI_MobileNetV2_Colab.ipynb`](notebooks/ClassifAI_MobileNetV2_Colab.ipynb) (embeds `src/` automatically — zero extra uploads needed)
-* **Technical Audit Report:** [`TECHNICAL_AUDIT_REPORT.md`](TECHNICAL_AUDIT_REPORT.md) (documents generator exhaustion bug fix, `[0, 255]` augmentation ordering fix, and confusion patterns)
-* **Model Improvement Report:** [`MODEL_IMPROVEMENT_REPORT.md`](MODEL_IMPROVEMENT_REPORT.md) (staged experiment plan & next steps)
+* **Fast Kaggle Notebook (Used for V2):** [`notebooks/ClassifAI_MobileNetV2_Kaggle_Remaining.ipynb`](notebooks/ClassifAI_MobileNetV2_Kaggle_Remaining.ipynb) (caches resized `uint8` arrays in RAM, GPU-side augmentation wrapper, exports clean `core_model`)
+* **Self-Contained Colab Notebook:** [`notebooks/ClassifAI_MobileNetV2_Colab.ipynb`](notebooks/ClassifAI_MobileNetV2_Colab.ipynb)
+* **Technical Audit Report:** [`TECHNICAL_AUDIT_REPORT.md`](TECHNICAL_AUDIT_REPORT.md)
+* **Model Improvement Report:** [`MODEL_IMPROVEMENT_REPORT.md`](MODEL_IMPROVEMENT_REPORT.md)
 * **Step-by-Step Retraining Guide:** [`TRAINING_IN_COLAB.md`](TRAINING_IN_COLAB.md)
 * **Dataset:** [TrashBusters/combined](https://huggingface.co/datasets/TrashBusters/combined) (20,894 train, 4,477 validation, 4,478 test images)
-
-### Running in Colab:
-1. Upload `notebooks/ClassifAI_MobileNetV2_Colab.ipynb` to [Google Colab](https://colab.research.google.com/).
-2. Enable GPU: **Runtime** > **Change runtime type** > **T4 GPU**.
-3. Run all cells sequentially. Cell 1.3 automatically extracts the embedded `src/` modules and executes full 29.8k-image auditing, duplicate detection (SHA-256 / pHash / dHash), staged MobileNetV2 experiments, bias-variance analysis, calibration, robustness evaluation, and artifact export (`classifai_trained_artifacts.zip`).
 
 ---
 

@@ -1,24 +1,18 @@
-# ClassifAI Model Retraining Evaluation Summary
+# ClassifAI v2 Evaluation Summary (Kaggle Fast Run)
 
-- **Date:** 2026-10-15 13:34:58
-- **Dataset:** `TrashBusters/combined`
-- **Selected Architecture:** `Phase 2 Fine-Tuned`
-- **Test Split Count:** 4,478 images
+- **Date:** 2026-12-25 11:36:55
+- **Selected Experiment:** `exp05_moderate_aug_top40_smooth`
+- **Official Test Accuracy (4,478):** 90.80% (Legacy: 82.67%)
+- **Official Test Macro-F1:** 0.9079 (Legacy: 0.8264)
+- **Strict Deduplicated Test Accuracy (3,278 truly unseen):** 87.74%
+- **Strict Deduplicated Test Macro-F1:** 0.8797
+- **Test ECE (uncalibrated / temp-scaled):** 0.0319 / 0.0091
+- **Single-Image Mean Latency:** 144.79 ms
 
-## Overall Test Metrics
-- **Test Accuracy:** 82.67%
-- **Balanced Accuracy:** 82.70%
-- **Macro Precision:** 0.8267
-- **Macro Recall:** 0.8270
-- **Macro F1-Score:** 0.8264
-- **Weighted F1-Score:** 0.8262
-- **Test Loss:** 0.5003
-- **Average Latency:** 6.84 ms/image
-
-## Per-Class Results
-- **Cardboard:** Precision=0.8611, Recall=0.8860, F1=0.8734, Support=728
-- **Glass:** Precision=0.8668, Recall=0.8507, F1=0.8587, Support=750
-- **Metal:** Precision=0.8051, Recall=0.8760, F1=0.8391, Support=750
-- **Paper:** Precision=0.7935, Recall=0.7840, F1=0.7887, Support=750
-- **Plastic:** Precision=0.7886, Recall=0.7360, F1=0.7614, Support=750
-- **Trash:** Precision=0.8451, Recall=0.8293, F1=0.8371, Support=750
+## Per-Class Recall (Official Test vs Legacy Baseline)
+- **Cardboard:** Precision=0.9228, Recall=95.19% (+6.59 pp), F1=0.9371
+- **Glass:** Precision=0.9415, Recall=94.40% (+9.33 pp), F1=0.9427
+- **Metal:** Precision=0.9240, Recall=94.00% (+6.40 pp), F1=0.9319
+- **Paper:** Precision=0.8858, Recall=85.87% (+7.47 pp), F1=0.8720
+- **Plastic:** Precision=0.8668, Recall=85.87% (+12.27 pp), F1=0.8627
+- **Trash:** Precision=0.9057, Recall=89.60% (+6.67 pp), F1=0.9008

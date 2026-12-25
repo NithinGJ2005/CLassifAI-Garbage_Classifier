@@ -1,0 +1,28 @@
+{
+  "model_version": "classifai_v2_mobilenetv2",
+  "experiment_id": "exp05_moderate_aug_top40_smooth",
+  "dataset": "TrashBusters/combined",
+  "input_size": [
+    224,
+    224
+  ],
+  "class_names": [
+    "cardboard",
+    "glass",
+    "metal",
+    "paper",
+    "plastic",
+    "trash"
+  ],
+  "recommended_confidence_threshold_pct": 65.0,
+  "temperature_scaling_T": 0.8,
+  "validation_macro_f1": 0.9111,
+  "test_accuracy_official": 0.908,
+  "test_macro_f1_official": 0.9079,
+  "test_accuracy_deduplicated": 0.8774,
+  "test_macro_f1_deduplicated": 0.8797,
+  "created_at": "2026-12-25 11:36:55",
+  "auto_calibrated_threshold_pct": 40.0,
+  "threshold_rationale": "Set to 65.0% for production UX safety: achieves 94.82% accepted accuracy on official test while flagging only 8.95% uncertain predictions (FRR 4.92%), vs 40.0% auto-rule (91.30% acc, 0.89% rejected).",
+  "model_file_size_mb": 10.43
+}
