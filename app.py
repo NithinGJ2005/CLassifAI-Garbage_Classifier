@@ -430,7 +430,8 @@ p, .stMarkdown, li, span, label {
     color: var(--muted) !important;
     font-size: 13px !important;
 }
-[data-testid="stFileUploaderDropzone"] button {
+/* Primary browse button only (not remove/add icon buttons inside uploaded file rows) */
+[data-testid="stFileUploaderDropzone"] button:not([aria-label]) {
     background-color: var(--emerald) !important;
     color: var(--white) !important;
     border: none !important;
@@ -440,23 +441,34 @@ p, .stMarkdown, li, span, label {
     font-size: 14px !important;
     transition: background-color 0.15s ease !important;
 }
-[data-testid="stFileUploaderDropzone"] button:hover {
+[data-testid="stFileUploaderDropzone"] button:not([aria-label]):hover {
     background-color: var(--emerald-dark) !important;
 }
-/* Keep uploaded-file remove/pagination icon buttons small and clean */
+[data-testid="stFileUploaderDropzone"] button:not([aria-label]) * {
+    color: var(--white) !important;
+}
+/* Keep uploaded-file remove / add / pagination icon buttons minimal and clean */
+[data-testid="stFileUploader"] button[aria-label],
 [data-testid="stFileUploaderFile"] button,
 [data-testid="stFileUploaderDeleteBtn"] button,
 [data-testid="stFileUploaderPagination"] button {
     background-color: transparent !important;
     color: var(--muted) !important;
-    border: none !important;
-    padding: 4px !important;
-    border-radius: 6px !important;
+    border: 1px solid var(--border) !important;
+    padding: 4px 8px !important;
+    border-radius: 999px !important;
+    min-height: 28px !important;
+    box-shadow: none !important;
 }
+[data-testid="stFileUploader"] button[aria-label]:hover,
 [data-testid="stFileUploaderFile"] button:hover,
 [data-testid="stFileUploaderDeleteBtn"] button:hover,
 [data-testid="stFileUploaderPagination"] button:hover {
     background-color: var(--hover) !important;
+    color: var(--forest) !important;
+}
+[data-testid="stFileUploader"] button[aria-label] svg {
+    fill: var(--forest) !important;
     color: var(--forest) !important;
 }
 
@@ -474,6 +486,9 @@ div.stButton > button[kind="primary"] {
     color: var(--white) !important;
     border: 1px solid var(--emerald) !important;
 }
+div.stButton > button[kind="primary"] * {
+    color: var(--white) !important;
+}
 div.stButton > button[kind="primary"]:hover {
     background-color: var(--emerald-dark) !important;
     border-color: var(--emerald-dark) !important;
@@ -482,6 +497,9 @@ div.stButton > button[kind="secondary"] {
     background-color: var(--white) !important;
     color: var(--forest) !important;
     border: 1px solid var(--border) !important;
+}
+div.stButton > button[kind="secondary"] * {
+    color: var(--forest) !important;
 }
 div.stButton > button[kind="secondary"]:hover {
     background-color: var(--hover) !important;
@@ -826,13 +844,13 @@ if "uploader_key" not in st.session_state:
     st.session_state["uploader_key"] = 0
 if "classifai_pred_cache" not in st.session_state:
     st.session_state["classifai_pred_cache"] = OrderedDict()
-if "classified_batch_sig" not in st.session_state:
-    st.session_state["classified_batch_sig"] = None
+if "active_results" not in st.session_state:
+    st.session_state["active_results"] = None
 
 
 def _reset_uploader():
     st.session_state["uploader_key"] += 1
-    st.session_state["classified_batch_sig"] = None
+    st.session_state["active_results"] = None
 
 
 # --------------------------------------------------
@@ -884,7 +902,7 @@ with st.sidebar:
     st.caption("ClassifAI uses MobileNetV2 with transfer learning.")
 
 # --------------------------------------------------
-# HEADER & HERO
+# HEADER (ALWAYS VISIBLE)
 # --------------------------------------------------
 st.markdown(
     """
@@ -894,11 +912,6 @@ st.markdown(
         <span class="brand-name">ClassifAI</span>
         <span class="brand-tagline">Intelligence for a cleaner tomorrow.</span>
     </div>
-</div>
-
-<div class="hero">
-    <h1>Waste less. Understand more.</h1>
-    <p>Identify waste, understand its category and take a step towards a cleaner environment.</p>
 </div>
 """,
     unsafe_allow_html=True,
@@ -912,83 +925,174 @@ if not HAS_TF or not model:
     )
 
 # --------------------------------------------------
-# UPLOAD SECTION
+# TWO-STATE WORKFLOW: UPLOAD VIEW vs RESULTS-ONLY VIEW
 # --------------------------------------------------
-st.markdown('<div class="section-heading">Let\'s identify your waste.</div>', unsafe_allow_html=True)
-st.markdown(
-    '<p class="section-sub">Drop your images here or choose files from your device. Supports JPG, JPEG and PNG.</p>',
-    unsafe_allow_html=True,
-)
+active_results = st.session_state.get("active_results")
 
-uploaded_files = st.file_uploader(
-    "Choose images",
-    type=["jpg", "jpeg", "png"],
-    accept_multiple_files=True,
-    key=f"uploader_{st.session_state['uploader_key']}",
-    label_visibility="collapsed",
-)
-
-# Subtle category chips when idle
-if not uploaded_files:
+if active_results is None:
+    # ---------- STATE 1: UPLOAD VIEW ----------
     st.markdown(
-        '<div class="class-row">'
-        + "".join(f'<span class="class-pill">{c.capitalize()}</span>' for c in CLASS_NAMES)
-        + "</div>",
+        """
+<div class="hero">
+    <h1>Waste less. Understand more.</h1>
+    <p>Identify waste, understand its category and take a step towards a cleaner environment.</p>
+</div>
+""",
         unsafe_allow_html=True,
     )
-else:
-    # Decode once per unique file hash and separate invalid images cleanly
-    valid_items = []
-    invalid_items = []
-    seen_hashes = {}
 
-    for uf in uploaded_files:
-        try:
-            file_bytes = uf.getvalue()
-            if not file_bytes:
-                invalid_items.append({"name": uf.name, "reason": "Empty file."})
-                continue
-            img_hash = hashlib.sha256(file_bytes).hexdigest()
-            preview_bytes, batch_tensor, (orig_w, orig_h) = decode_and_build_preview(
-                file_bytes, image_size=ACTIVE_INPUT_SIZE
-            )
-            is_dup = img_hash in seen_hashes
-            seen_hashes[img_hash] = uf.name
-            valid_items.append(
-                {
-                    "name": uf.name,
-                    "size_bytes": len(file_bytes),
-                    "hash": img_hash,
-                    "preview_bytes": preview_bytes,
-                    "tensor": batch_tensor,
-                    "dims": (orig_w, orig_h),
-                    "is_duplicate": is_dup,
-                }
-            )
-        except Exception:
-            invalid_items.append({"name": uf.name, "reason": "We couldn't read this image. Try another file."})
+    st.markdown('<div class="section-heading">Let\'s identify your waste.</div>', unsafe_allow_html=True)
+    st.markdown(
+        '<p class="section-sub">Drop your images here or choose files from your device. Supports JPG, JPEG and PNG.</p>',
+        unsafe_allow_html=True,
+    )
 
-    total_valid = len(valid_items)
-    dup_count = sum(1 for item in valid_items if item["is_duplicate"])
-    batch_sig = tuple(item["hash"] for item in valid_items)
+    uploaded_files = st.file_uploader(
+        "Choose images",
+        type=["jpg", "jpeg", "png"],
+        accept_multiple_files=True,
+        key=f"uploader_{st.session_state['uploader_key']}",
+        label_visibility="collapsed",
+    )
 
-    # Selection summary bar & actions
-    summary_parts = [f"**{total_valid} {'image' if total_valid == 1 else 'images'} selected**"]
-    if dup_count > 0:
-        summary_parts.append(f"({dup_count} duplicate {'copy' if dup_count == 1 else 'copies'} reused from cache)")
-    st.markdown(" ".join(summary_parts))
-
-    act_col1, act_col2, _ = st.columns([1.2, 1.0, 2.8])
-    with act_col1:
-        classify_clicked = st.button(
-            "Classify image" if total_valid == 1 else "Classify images",
-            type="primary",
-            disabled=(total_valid == 0 or model is None),
-            use_container_width=True,
+    if not uploaded_files:
+        st.markdown(
+            '<div class="class-row">'
+            + "".join(f'<span class="class-pill">{c.capitalize()}</span>' for c in CLASS_NAMES)
+            + "</div>",
+            unsafe_allow_html=True,
         )
-    with act_col2:
+    else:
+        valid_items = []
+        invalid_items = []
+        seen_hashes = {}
+
+        for uf in uploaded_files:
+            try:
+                file_bytes = uf.getvalue()
+                if not file_bytes:
+                    invalid_items.append({"name": uf.name, "reason": "Empty file."})
+                    continue
+                img_hash = hashlib.sha256(file_bytes).hexdigest()
+                preview_bytes, batch_tensor, (orig_w, orig_h) = decode_and_build_preview(
+                    file_bytes, image_size=ACTIVE_INPUT_SIZE
+                )
+                is_dup = img_hash in seen_hashes
+                seen_hashes[img_hash] = uf.name
+                valid_items.append(
+                    {
+                        "name": uf.name,
+                        "size_bytes": len(file_bytes),
+                        "hash": img_hash,
+                        "preview_bytes": preview_bytes,
+                        "tensor": batch_tensor,
+                        "dims": (orig_w, orig_h),
+                        "is_duplicate": is_dup,
+                    }
+                )
+            except Exception:
+                invalid_items.append({"name": uf.name, "reason": "We couldn't read this image. Try another file."})
+
+        total_valid = len(valid_items)
+        dup_count = sum(1 for item in valid_items if item["is_duplicate"])
+
+        summary_parts = [f"**{total_valid} {'image' if total_valid == 1 else 'images'} selected**"]
+        if dup_count > 0:
+            summary_parts.append(f"({dup_count} duplicate {'copy' if dup_count == 1 else 'copies'} reused from cache)")
+        st.markdown(" ".join(summary_parts))
+
+        act_col1, act_col2, _ = st.columns([1.2, 1.0, 2.8])
+        with act_col1:
+            classify_clicked = st.button(
+                "Classify image" if total_valid == 1 else "Classify images",
+                type="primary",
+                disabled=(total_valid == 0 or model is None),
+                use_container_width=True,
+            )
+        with act_col2:
+            st.button(
+                "Clear selection",
+                type="secondary",
+                on_click=_reset_uploader,
+                use_container_width=True,
+            )
+
+        for inv in invalid_items:
+            st.markdown(
+                f'<div class="notice-error"><strong>{inv["name"]}:</strong> {inv["reason"]}</div>',
+                unsafe_allow_html=True,
+            )
+
+        # Compact preview chips before classification
+        if total_valid > 0 and not classify_clicked:
+            n_cols = min(3, total_valid)
+            for row_start in range(0, total_valid, n_cols):
+                cols = st.columns(n_cols, gap="medium")
+                for offset, col in enumerate(cols):
+                    idx = row_start + offset
+                    if idx >= total_valid:
+                        break
+                    item = valid_items[idx]
+                    b64_img = base64.b64encode(item["preview_bytes"]).decode("ascii")
+                    dup_note = " · Duplicate" if item["is_duplicate"] else ""
+                    with col:
+                        st.markdown(
+                            f'<div class="preview-chip">'
+                            f'<div class="preview-chip-img"><img src="data:image/jpeg;base64,{b64_img}" alt="{item["name"]}"></div>'
+                            f'<div class="preview-meta" style="margin-top:0;"><strong>{item["name"]}</strong><br>'
+                            f'{format_file_size(item["size_bytes"])} · {item["dims"][0]}×{item["dims"][1]}{dup_note}</div>'
+                            f'</div>',
+                            unsafe_allow_html=True,
+                        )
+
+        if classify_clicked and model is not None and total_valid > 0:
+            model_key = f"{active_model_path.name if active_model_path else 'none'}:{ACTIVE_INPUT_SIZE[0]}x{ACTIVE_INPUT_SIZE[1]}"
+            with st.spinner("Classifying images..."):
+                probs_map = predict_batch_with_cache(
+                    model,
+                    valid_items,
+                    model_key=model_key,
+                    cache=st.session_state["classifai_pred_cache"],
+                    batch_size=INFERENCE_BATCH_SIZE,
+                )
+            # Store lightweight display entries (drop float32 tensors!) and switch to Results-only view
+            st.session_state["active_results"] = {
+                "model_key": model_key,
+                "invalid_items": invalid_items,
+                "items": [
+                    {
+                        "name": it["name"],
+                        "size_bytes": it["size_bytes"],
+                        "hash": it["hash"],
+                        "preview_bytes": it["preview_bytes"],
+                        "dims": it["dims"],
+                        "is_duplicate": it["is_duplicate"],
+                        "probs": probs_map[f"{model_key}:{it['hash']}"],
+                    }
+                    for it in valid_items
+                ],
+            }
+            st.rerun()
+
+else:
+    # ---------- STATE 2: RESULTS-ONLY VIEW (UPLOAD SECTION COMPLETELY HIDDEN) ----------
+    result_items = active_results["items"]
+    invalid_items = active_results.get("invalid_items", [])
+    total_valid = len(result_items)
+
+    top_left, top_right = st.columns([3.0, 1.3], vertical_alignment="center")
+    with top_left:
+        if total_valid == 1:
+            st.markdown('<div class="section-heading" style="margin-top:0;">Your results</div>', unsafe_allow_html=True)
+        else:
+            st.markdown('<div class="section-heading" style="margin-top:0;">Your classification results</div>', unsafe_allow_html=True)
+            st.markdown(
+                f'<p class="section-sub" style="margin-bottom:4px;">Successfully classified {total_valid} images.</p>',
+                unsafe_allow_html=True,
+            )
+    with top_right:
         st.button(
-            "Clear selection",
+            "Classify another set",
             type="secondary",
             on_click=_reset_uploader,
             use_container_width=True,
@@ -1000,160 +1104,102 @@ else:
             unsafe_allow_html=True,
         )
 
-    if classify_clicked:
-        st.session_state["classified_batch_sig"] = batch_sig
+    def _build_result_card_html(item, summary):
+        pred = summary["prediction"]
+        pred_title = pred.capitalize()
+        conf = summary["confidence"]
+        is_low = summary["is_low_confidence"]
+        is_amb = summary["is_ambiguous"]
+        bar_class = "bar-fill warn" if is_low else "bar-fill"
+        b64_img = base64.b64encode(item["preview_bytes"]).decode("ascii")
+        dup_note = " · Duplicate" if item["is_duplicate"] else ""
 
-    should_show_results = (
-        model is not None
-        and total_valid > 0
-        and st.session_state.get("classified_batch_sig") == batch_sig
-    )
-
-    # Show compact thumbnail previews before classification (~64x64px chips)
-    if total_valid > 0 and not should_show_results:
-        n_cols = min(3, total_valid)
-        for row_start in range(0, total_valid, n_cols):
-            cols = st.columns(n_cols, gap="medium")
-            for offset, col in enumerate(cols):
-                idx = row_start + offset
-                if idx >= total_valid:
-                    break
-                item = valid_items[idx]
-                b64_img = base64.b64encode(item["preview_bytes"]).decode("ascii")
-                dup_note = " · Duplicate" if item["is_duplicate"] else ""
-                with col:
-                    st.markdown(
-                        f'<div class="preview-chip">'
-                        f'<div class="preview-chip-img"><img src="data:image/jpeg;base64,{b64_img}" alt="{item["name"]}"></div>'
-                        f'<div class="preview-meta" style="margin-top:0;"><strong>{item["name"]}</strong><br>'
-                        f'{format_file_size(item["size_bytes"])} · {item["dims"][0]}×{item["dims"][1]}{dup_note}</div>'
-                        f'</div>',
-                        unsafe_allow_html=True,
-                    )
-
-    # Run batched inference and render compact, result-first cards immediately on top
-    if should_show_results:
-        model_key = f"{active_model_path.name if active_model_path else 'none'}:{ACTIVE_INPUT_SIZE[0]}x{ACTIVE_INPUT_SIZE[1]}"
-        with st.spinner("Classifying images..."):
-            probs_map = predict_batch_with_cache(
-                model,
-                valid_items,
-                model_key=model_key,
-                cache=st.session_state["classifai_pred_cache"],
-                batch_size=INFERENCE_BATCH_SIZE,
+        if is_low:
+            notice_html = (
+                f'<div class="notice-amber">Confidence ({conf:.1f}%) is below the {confidence_threshold:.0f}% threshold. '
+                f'Please verify manually.</div>'
             )
-
-        st.markdown("---")
-        if total_valid == 1:
-            st.markdown('<div class="section-heading">Your results</div>', unsafe_allow_html=True)
+        elif is_amb:
+            notice_html = (
+                f'<div class="notice-amber">Close match: <strong>{pred_title}</strong> ({conf:.1f}%) vs '
+                f'<strong>{summary["runner_up"].capitalize()}</strong> ({summary["runner_up_confidence"]:.1f}%).</div>'
+            )
         else:
-            st.markdown('<div class="section-heading">Your classification results</div>', unsafe_allow_html=True)
-            st.markdown(
-                f'<p class="section-sub">Successfully classified {total_valid} images.</p>',
-                unsafe_allow_html=True,
+            notice_html = f'<div class="notice-mint">High-confidence identification ({conf:.1f}%).</div>'
+
+        prob_rows = []
+        for rank, (cls_name, pct) in enumerate(summary["top3"]):
+            fill_color = "#268568" if rank == 0 else "#9EC4B4"
+            prob_rows.append(
+                f'<div class="prob-row"><span>{cls_name.capitalize()}</span><span>{pct:.1f}%</span></div>'
+                f'<div class="prob-track"><div class="bar-fill" style="width:{min(100.0, max(0.0, pct)):.1f}%; background-color:{fill_color};"></div></div>'
             )
 
-        detected_classes = []
+        return (
+            f'<div class="result-card">'
+            f'  <div class="thumb-box"><img src="data:image/jpeg;base64,{b64_img}" alt="{item["name"]}"></div>'
+            f'  <div class="result-body">'
+            f'    <div class="result-category">{pred_title}</div>'
+            f'    <p class="result-caption">Identified as {pred} waste · <strong>{item["name"]}</strong> ({format_file_size(item["size_bytes"])}{dup_note})</p>'
+            f'    <div class="conf-header">'
+            f'      <span class="conf-label">Model confidence</span>'
+            f'      <span class="conf-value">{conf:.1f}%</span>'
+            f'    </div>'
+            f'    <div class="bar-track" style="margin-bottom:8px;"><div class="{bar_class}" style="width:{min(100.0, max(0.0, conf)):.1f}%;"></div></div>'
+            f'    {notice_html}'
+            f'    <div class="prob-title" style="margin:8px 0 4px 0;">Top three probabilities</div>'
+            f'    {"".join(prob_rows)}'
+            f'  </div>'
+            f'</div>'
+        )
 
-        def _build_result_card_html(item, summary):
-            pred = summary["prediction"]
-            pred_title = pred.capitalize()
-            conf = summary["confidence"]
-            is_low = summary["is_low_confidence"]
-            is_amb = summary["is_ambiguous"]
-            bar_class = "bar-fill warn" if is_low else "bar-fill"
-            b64_img = base64.b64encode(item["preview_bytes"]).decode("ascii")
-            dup_note = " · Duplicate" if item["is_duplicate"] else ""
-
-            if is_low:
-                notice_html = (
-                    f'<div class="notice-amber">Confidence ({conf:.1f}%) is below the {confidence_threshold:.0f}% threshold. '
-                    f'Please verify manually.</div>'
-                )
-            elif is_amb:
-                notice_html = (
-                    f'<div class="notice-amber">Close match: <strong>{pred_title}</strong> ({conf:.1f}%) vs '
-                    f'<strong>{summary["runner_up"].capitalize()}</strong> ({summary["runner_up_confidence"]:.1f}%).</div>'
-                )
-            else:
-                notice_html = f'<div class="notice-mint">High-confidence identification ({conf:.1f}%).</div>'
-
-            prob_rows = []
-            for rank, (cls_name, pct) in enumerate(summary["top3"]):
-                fill_color = "#268568" if rank == 0 else "#9EC4B4"
-                prob_rows.append(
-                    f'<div class="prob-row"><span>{cls_name.capitalize()}</span><span>{pct:.1f}%</span></div>'
-                    f'<div class="prob-track"><div class="bar-fill" style="width:{min(100.0, max(0.0, pct)):.1f}%; background-color:{fill_color};"></div></div>'
-                )
-
-            return (
-                f'<div class="result-card">'
-                f'  <div class="thumb-box"><img src="data:image/jpeg;base64,{b64_img}" alt="{item["name"]}"></div>'
-                f'  <div class="result-body">'
-                f'    <div class="result-category">{pred_title}</div>'
-                f'    <p class="result-caption">Identified as {pred} waste · <strong>{item["name"]}</strong> ({format_file_size(item["size_bytes"])}{dup_note})</p>'
-                f'    <div class="conf-header">'
-                f'      <span class="conf-label">Model confidence</span>'
-                f'      <span class="conf-value">{conf:.1f}%</span>'
-                f'    </div>'
-                f'    <div class="bar-track" style="margin-bottom:8px;"><div class="{bar_class}" style="width:{min(100.0, max(0.0, conf)):.1f}%;"></div></div>'
-                f'    {notice_html}'
-                f'    <div class="prob-title" style="margin:8px 0 4px 0;">Top three probabilities</div>'
-                f'    {"".join(prob_rows)}'
-                f'  </div>'
-                f'</div>'
+    detected_classes = []
+    grid_cols = 1 if total_valid == 1 else 2
+    for row_start in range(0, total_valid, grid_cols):
+        cols = st.columns(grid_cols, gap="medium")
+        for offset, col in enumerate(cols):
+            idx = row_start + offset
+            if idx >= total_valid:
+                break
+            item = result_items[idx]
+            summary = get_prediction_summary(
+                item["probs"], CLASS_NAMES, confidence_threshold=confidence_threshold
             )
+            detected_classes.append(summary["prediction"])
+            with col:
+                st.markdown(_build_result_card_html(item, summary), unsafe_allow_html=True)
 
-        grid_cols = 1 if total_valid == 1 else 2
-        for row_start in range(0, total_valid, grid_cols):
-            cols = st.columns(grid_cols, gap="medium")
-            for offset, col in enumerate(cols):
-                idx = row_start + offset
-                if idx >= total_valid:
-                    break
-                item = valid_items[idx]
-                ckey = f"{model_key}:{item['hash']}"
-                summary = get_prediction_summary(
-                    probs_map[ckey], CLASS_NAMES, confidence_threshold=confidence_threshold
+    # Sustainability & SDG insights immediately below compact results
+    unique_detected = list(dict.fromkeys(detected_classes))
+    if unique_detected:
+        st.markdown('<div class="section-heading" style="margin-top:20px;">Environmental impact</div>', unsafe_allow_html=True)
+        for cls_name in unique_detected:
+            info = IMPACT_MAPPING.get(cls_name)
+            sdgs = SDG_MAPPING.get(cls_name, [])
+            if not info:
+                continue
+            eco_left, eco_right = st.columns([2.4, 1.0], gap="medium")
+            with eco_left:
+                bullets = "".join(f"<li>{pt}</li>" for pt in info["points"])
+                st.markdown(
+                    f'<div class="eco-card" style="padding:16px 18px; margin-top:4px;">'
+                    f'<div class="eco-title">{cls_name.capitalize()}</div>'
+                    f'<p class="eco-summary" style="margin-bottom:8px;">{info["summary"]}</p>'
+                    f'<ul class="eco-list">{bullets}</ul>'
+                    f'</div>',
+                    unsafe_allow_html=True,
                 )
-                detected_classes.append(summary["prediction"])
-                with col:
-                    st.markdown(_build_result_card_html(item, summary), unsafe_allow_html=True)
-
-        # Sustainability & SDG insights immediately below compact results
-        unique_detected = list(dict.fromkeys(detected_classes))
-        if unique_detected:
-            st.markdown('<div class="section-heading" style="margin-top:20px;">Environmental impact</div>', unsafe_allow_html=True)
-            for cls_name in unique_detected:
-                info = IMPACT_MAPPING.get(cls_name)
-                sdgs = SDG_MAPPING.get(cls_name, [])
-                if not info:
-                    continue
-                eco_left, eco_right = st.columns([2.4, 1.0], gap="medium")
-                with eco_left:
-                    bullets = "".join(f"<li>{pt}</li>" for pt in info["points"])
-                    st.markdown(
-                        f'<div class="eco-card" style="padding:16px 18px; margin-top:4px;">'
-                        f'<div class="eco-title">{cls_name.capitalize()}</div>'
-                        f'<p class="eco-summary" style="margin-bottom:8px;">{info["summary"]}</p>'
-                        f'<ul class="eco-list">{bullets}</ul>'
-                        f'</div>',
-                        unsafe_allow_html=True,
-                    )
-                with eco_right:
-                    if sdgs:
-                        st.markdown('<div class="prob-title" style="margin-top:6px;">Related SDGs</div>', unsafe_allow_html=True)
-                        s_cols = st.columns(len(sdgs))
-                        for sc, num in zip(s_cols, sdgs):
-                            with sc:
-                                p = SDG_DIR / f"sdg_{num}.png"
-                                if p.exists():
-                                    st.image(str(p), width=76)
-                                else:
-                                    st.caption(f"SDG {num}")
-
-        st.markdown("<div style='height:12px;'></div>", unsafe_allow_html=True)
-        st.button("Classify another set of images", type="secondary", on_click=_reset_uploader)
+            with eco_right:
+                if sdgs:
+                    st.markdown('<div class="prob-title" style="margin-top:6px;">Related SDGs</div>', unsafe_allow_html=True)
+                    s_cols = st.columns(len(sdgs))
+                    for sc, num in zip(s_cols, sdgs):
+                        with sc:
+                            p = SDG_DIR / f"sdg_{num}.png"
+                            if p.exists():
+                                st.image(str(p), width=76)
+                            else:
+                                st.caption(f"SDG {num}")
 
 # --------------------------------------------------
 # FOOTER
