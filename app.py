@@ -1,6 +1,7 @@
 import hashlib
 import io
 import json
+from collections import OrderedDict
 from pathlib import Path
 
 import numpy as np
@@ -18,13 +19,13 @@ except ImportError:
         return (arr / 127.5) - 1.0
 
 # --------------------------------------------------
-# CONFIG & PATHS
+# CONFIG & CONSTANTS
 # --------------------------------------------------
 st.set_page_config(
-    page_title="ClassifAI - Garbage Classifier App",
-    page_icon="♻️",
+    page_title="ClassifAI",
+    page_icon="🌿",
     layout="wide",
-    initial_sidebar_state="expanded",
+    initial_sidebar_state="collapsed",
 )
 
 KERAS_MODEL_PATH = Path("artifacts/models/garbage_classifier.keras")
@@ -39,26 +40,10 @@ DEFAULT_CLASS_NAMES = ["cardboard", "glass", "metal", "paper", "plastic", "trash
 DEFAULT_CONFIDENCE_THRESHOLD = 65.0
 DEFAULT_AMBIGUITY_MARGIN = 15.0
 DEFAULT_INPUT_SIZE = (224, 224)
-PREVIEW_MAX_SIDE = 720
+PREVIEW_MAX_SIDE = 640
 PREVIEW_JPEG_QUALITY = 82
-
-CLASS_ICONS = {
-    "cardboard": "📦",
-    "glass": "🍾",
-    "metal": "🥫",
-    "paper": "📄",
-    "plastic": "🧴",
-    "trash": "🗑️",
-}
-
-CLASS_ACCENTS = {
-    "cardboard": "#f59e0b",
-    "glass": "#22d3ee",
-    "metal": "#94a3b8",
-    "paper": "#a78bfa",
-    "plastic": "#38bdf8",
-    "trash": "#f87171",
-}
+INFERENCE_BATCH_SIZE = 16
+MAX_PRED_CACHE_ENTRIES = 64
 
 # --------------------------------------------------
 # MODEL RESOLUTION & CACHED DATA UTILITIES
@@ -69,7 +54,7 @@ def get_model_path():
         return KERAS_MODEL_PATH, "MobileNetV2 (.keras)"
     elif LEGACY_MODEL_PATH.exists():
         return LEGACY_MODEL_PATH, "MobileNetV2 Legacy (.h5)"
-    return None, "Missing Model"
+    return None, "Missing model"
 
 
 @st.cache_data(show_spinner=False)
@@ -129,18 +114,16 @@ def prepare_image(pil_image, image_size=DEFAULT_INPUT_SIZE):
     return np.expand_dims(preprocessed, axis=0)
 
 
-@st.cache_data(show_spinner=False, max_entries=16)
+@st.cache_data(show_spinner=False, max_entries=32)
 def decode_and_build_preview(file_bytes, image_size=DEFAULT_INPUT_SIZE):
     """
-    Decodes uploaded bytes ONCE, applies EXIF orientation fix, builds a lightweight
-    JPEG display preview (~40-60 KB so reruns are instant), and caches the (1, H, W, 3)
-    MobileNetV2 tensor.
+    Decodes uploaded bytes once, fixes EXIF orientation, builds a compact JPEG
+    preview thumbnail for fast browser rendering, and caches the (1, H, W, 3) tensor.
     """
     img = Image.open(io.BytesIO(file_bytes))
     img = ImageOps.exif_transpose(img).convert("RGB")
     orig_w, orig_h = img.size
 
-    # Lightweight preview thumbnail for fast browser re-rendering on slider/button reruns
     preview_img = img.copy()
     if max(preview_img.size) > PREVIEW_MAX_SIDE:
         preview_img.thumbnail((PREVIEW_MAX_SIDE, PREVIEW_MAX_SIDE), Image.Resampling.BILINEAR)
@@ -180,6 +163,56 @@ def get_prediction_summary(
     }
 
 
+def _cache_put_bounded(cache: OrderedDict, key: str, value, max_entries: int = MAX_PRED_CACHE_ENTRIES):
+    """Stores a prediction in a bounded FIFO/LRU OrderedDict cache."""
+    if key in cache:
+        cache.move_to_end(key)
+    cache[key] = value
+    while len(cache) > max_entries:
+        cache.popitem(last=False)
+
+
+def predict_batch_with_cache(
+    model_obj,
+    items,
+    model_key: str,
+    cache: OrderedDict,
+    batch_size: int = INFERENCE_BATCH_SIZE,
+):
+    """
+    Predicts a list of decoded image dicts using bounded SHA-256 caching and batched inference.
+    Duplicate images inside the same upload share a single forward pass.
+    Returns dict mapping cache_key -> probability vector (np.float32).
+    """
+    to_run = []
+    seen_keys = set()
+
+    for item in items:
+        ckey = f"{model_key}:{item['hash']}"
+        if ckey in cache:
+            cache.move_to_end(ckey)
+        elif ckey not in seen_keys:
+            seen_keys.add(ckey)
+            to_run.append((ckey, item["tensor"]))
+
+    for start in range(0, len(to_run), batch_size):
+        chunk = to_run[start : start + batch_size]
+        batch_arr = np.concatenate([t for _, t in chunk], axis=0)
+        probs = model_obj.predict(batch_arr, verbose=0)
+        for (ckey, _), p_vec in zip(chunk, probs):
+            _cache_put_bounded(cache, ckey, np.asarray(p_vec, dtype=np.float32))
+
+    return {f"{model_key}:{item['hash']}": cache[f"{model_key}:{item['hash']}"] for item in items}
+
+
+def format_file_size(num_bytes: int) -> str:
+    if num_bytes < 1024:
+        return f"{num_bytes} B"
+    if num_bytes < 1024 * 1024:
+        return f"{num_bytes / 1024.0:.0f} KB"
+    return f"{num_bytes / (1024.0 * 1024.0):.1f} MB"
+
+
 CLASS_NAMES = load_class_names()
 MODEL_METADATA = load_model_metadata()
 ACTIVE_INPUT_SIZE = tuple(MODEL_METADATA.get("input_size", list(DEFAULT_INPUT_SIZE)))
@@ -193,332 +226,7 @@ EVAL_METRICS = load_json_cached(str(METRICS_PATH))
 DEDUP_METRICS = load_json_cached(str(DEDUP_METRICS_PATH))
 
 # --------------------------------------------------
-# MODERN DARK GLASSMORPHIC STYLING
-# --------------------------------------------------
-st.markdown(
-    """
-<style>
-/* Global canvas */
-.stApp {
-    background: radial-gradient(circle at 12% 0%, #0f1f3d 0%, #040914 48%, #020617 100%);
-    color: #f8fafc !important;
-}
-.block-container {
-    padding-top: 1.5rem !important;
-    padding-bottom: 2rem !important;
-    max-width: 1280px !important;
-}
-header {
-    background-color: transparent !important;
-}
-p, .stMarkdown, h1, h2, h3, h4, h5, h6, [data-testid="stCaptionContainer"] {
-    color: #f1f5f9 !important;
-}
-
-/* Hero Banner */
-.hero-card {
-    background: linear-gradient(135deg, rgba(15, 23, 42, 0.92) 0%, rgba(17, 24, 39, 0.85) 55%, rgba(6, 78, 59, 0.35) 100%);
-    border: 1px solid rgba(56, 189, 248, 0.22);
-    border-radius: 16px;
-    padding: 22px 26px;
-    margin-bottom: 18px;
-    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
-}
-.hero-title {
-    font-size: 2.1rem;
-    font-weight: 800;
-    letter-spacing: -0.02em;
-    margin: 0 0 6px 0;
-    background: linear-gradient(90deg, #f8fafc 0%, #7dd3fc 52%, #34d399 100%);
-    -webkit-background-clip: text;
-    -webkit-text-fill-color: transparent;
-}
-.hero-subtitle {
-    color: #cbd5e1 !important;
-    font-size: 0.98rem;
-    margin: 0 0 14px 0;
-    line-height: 1.45;
-}
-.pill-row {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-}
-.status-pill {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    padding: 5px 12px;
-    background: rgba(15, 23, 42, 0.85);
-    color: #93c5fd;
-    font-size: 12px;
-    font-weight: 600;
-    border-radius: 9999px;
-    border: 1px solid rgba(59, 130, 246, 0.4);
-}
-.status-pill.green {
-    color: #6ee7b7;
-    border-color: rgba(16, 185, 129, 0.45);
-    background: rgba(6, 78, 59, 0.35);
-}
-.status-pill.cyan {
-    color: #67e8f9;
-    border-color: rgba(34, 211, 238, 0.4);
-    background: rgba(8, 51, 68, 0.35);
-}
-
-/* File Uploader */
-[data-testid='stFileUploader'] {
-    width: 100%;
-}
-[data-testid='stFileUploader'] section {
-    background: rgba(15, 23, 42, 0.78);
-    border: 1.5px dashed rgba(56, 189, 248, 0.45);
-    border-radius: 14px;
-    padding: 18px;
-    transition: border-color 0.2s ease, background 0.2s ease;
-}
-[data-testid='stFileUploader'] section:hover {
-    border-color: #34d399;
-    background: rgba(15, 23, 42, 0.95);
-}
-[data-testid='stFileUploader'] * {
-    color: #f8fafc !important;
-}
-[data-testid='stFileUploader'] button {
-    background: #1e293b !important;
-    color: #f8fafc !important;
-    border: 1px solid #475569 !important;
-    border-radius: 8px !important;
-    font-weight: 600 !important;
-}
-[data-testid='stFileUploader'] small {
-    color: #94a3b8 !important;
-}
-
-/* Section Headers */
-.section-header {
-    background: rgba(15, 23, 42, 0.85);
-    padding: 10px 14px;
-    border-radius: 10px;
-    font-weight: 700;
-    margin-bottom: 12px;
-    border: 1px solid rgba(148, 163, 184, 0.16);
-    border-left: 4px solid #38bdf8;
-    font-size: 14px;
-    letter-spacing: 0.02em;
-    color: #f8fafc;
-}
-.section-header.eco {
-    border-left-color: #10b981;
-}
-
-/* Prediction Card */
-.prediction-card {
-    background: linear-gradient(160deg, rgba(15, 23, 42, 0.96) 0%, rgba(17, 24, 39, 0.92) 100%);
-    padding: 20px 18px;
-    border-radius: 14px;
-    margin-bottom: 12px;
-    text-align: center;
-    border: 1px solid rgba(148, 163, 184, 0.2);
-    box-shadow: 0 10px 24px rgba(0, 0, 0, 0.32);
-}
-.pred-class {
-    font-size: 26px;
-    font-weight: 800;
-    text-transform: uppercase;
-    letter-spacing: 0.08em;
-    margin-top: 2px;
-}
-.muted-label {
-    color: #94a3b8 !important;
-    font-size: 11px;
-    text-transform: uppercase;
-    letter-spacing: 0.08em;
-    margin-top: 8px;
-    font-weight: 600;
-}
-.pred-conf {
-    font-size: 36px;
-    font-weight: 800;
-    line-height: 1.15;
-    margin: 2px 0 10px 0;
-}
-.conf-track {
-    width: 100%;
-    height: 8px;
-    background: rgba(51, 65, 85, 0.75);
-    border-radius: 999px;
-    overflow: hidden;
-}
-.conf-fill {
-    height: 100%;
-    border-radius: 999px;
-}
-
-/* Top-3 Probability Bars */
-.top3-card {
-    background: rgba(15, 23, 42, 0.72);
-    border: 1px solid rgba(148, 163, 184, 0.14);
-    border-radius: 12px;
-    padding: 12px 14px;
-    margin-bottom: 12px;
-}
-.top3-row {
-    display: flex;
-    justify-content: space-between;
-    font-size: 12.5px;
-    font-weight: 600;
-    color: #e2e8f0;
-    margin: 6px 0 3px 0;
-}
-.top3-track {
-    width: 100%;
-    height: 6px;
-    background: rgba(30, 41, 59, 0.9);
-    border-radius: 999px;
-    overflow: hidden;
-}
-
-/* Impact & Status Boxes */
-.impact-box {
-    background: linear-gradient(135deg, rgba(6, 78, 59, 0.45) 0%, rgba(15, 23, 42, 0.75) 100%);
-    border: 1px solid rgba(16, 185, 129, 0.28);
-    border-left: 4px solid #10b981;
-    border-radius: 10px;
-    padding: 11px 14px;
-    margin-bottom: 8px;
-    font-size: 13.5px;
-    line-height: 1.45;
-    color: #ecfdf5 !important;
-}
-.warning-box {
-    background: rgba(120, 53, 15, 0.55);
-    border: 1px solid rgba(245, 158, 11, 0.45);
-    border-left: 4px solid #f59e0b;
-    border-radius: 10px;
-    padding: 11px 14px;
-    margin-bottom: 12px;
-    font-size: 13px;
-    line-height: 1.45;
-    color: #fef3c7 !important;
-}
-.meta-caption {
-    font-size: 12px;
-    color: #94a3b8;
-    background: rgba(15, 23, 42, 0.65);
-    border: 1px solid rgba(148, 163, 184, 0.14);
-    border-radius: 8px;
-    padding: 6px 10px;
-    margin: 8px 0 6px 0;
-}
-
-/* Primary Action Button */
-div.stButton > button {
-    width: 100%;
-    background: linear-gradient(90deg, #2563eb 0%, #0ea5e9 100%);
-    color: #ffffff;
-    font-weight: 700;
-    letter-spacing: 0.02em;
-    border: none;
-    border-radius: 10px;
-    padding: 11px 16px;
-    margin-top: 8px;
-    box-shadow: 0 6px 18px rgba(37, 99, 235, 0.35);
-    transition: transform 0.12s ease, box-shadow 0.2s ease;
-}
-div.stButton > button:hover {
-    background: linear-gradient(90deg, #1d4ed8 0%, #0284c7 100%);
-    transform: translateY(-1px);
-    box-shadow: 0 8px 22px rgba(14, 165, 233, 0.42);
-}
-
-/* Image Frame */
-[data-testid="stImage"] img {
-    border-radius: 12px;
-    border: 1px solid rgba(148, 163, 184, 0.2);
-}
-
-/* Sidebar */
-[data-testid="stSidebar"],
-section[data-testid="stSidebar"],
-[data-testid="stSidebarContent"],
-[data-testid="stSidebarUserContent"],
-.stSidebar {
-    background: #060b16 !important;
-    border-right: 1px solid rgba(30, 41, 59, 0.9) !important;
-}
-[data-testid="stSidebar"] > div,
-[data-testid="stSidebarContent"] > div,
-[data-testid="stSidebarUserContent"] > div {
-    background-color: #060b16 !important;
-}
-[data-testid="stSidebar"] h1,
-[data-testid="stSidebar"] h2,
-[data-testid="stSidebar"] h3,
-[data-testid="stSidebar"] h4,
-[data-testid="stSidebar"] strong {
-    color: #f8fafc !important;
-}
-[data-testid="stSidebar"] p,
-[data-testid="stSidebar"] span,
-[data-testid="stSidebar"] label,
-[data-testid="stSidebar"] li {
-    color: #cbd5e1 !important;
-}
-code, [data-testid="stSidebar"] code, .stCode {
-    background-color: #1e293b !important;
-    color: #38bdf8 !important;
-    border: 1px solid #334155 !important;
-    padding: 2px 7px !important;
-    border-radius: 5px !important;
-    font-size: 12.5px !important;
-    font-weight: 600 !important;
-}
-[data-testid="stSidebar"] hr {
-    border-color: rgba(51, 65, 85, 0.65) !important;
-    margin: 14px 0 !important;
-}
-[data-testid="stSidebar"] details {
-    background-color: rgba(15, 23, 42, 0.85) !important;
-    border: 1px solid rgba(51, 65, 85, 0.7) !important;
-    border-radius: 10px !important;
-}
-[data-testid="stSidebar"] details summary {
-    color: #f1f5f9 !important;
-    font-weight: 600 !important;
-}
-[data-testid="stSidebarCollapseButton"] button,
-[data-testid="stSidebarCollapsedControl"] button,
-button[aria-label="Close sidebar"],
-button[aria-label="Open sidebar"] {
-    color: #94a3b8 !important;
-}
-
-/* Empty State Hint Cards */
-.class-chip-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
-    gap: 10px;
-    margin-top: 12px;
-}
-.class-chip {
-    background: rgba(15, 23, 42, 0.72);
-    border: 1px solid rgba(148, 163, 184, 0.16);
-    border-radius: 12px;
-    padding: 12px;
-    text-align: center;
-    font-size: 13px;
-    font-weight: 600;
-    color: #e2e8f0;
-}
-</style>
-""",
-    unsafe_allow_html=True,
-)
-
-# --------------------------------------------------
-# SUSTAINABLE DEVELOPMENT GOALS & CARBON DATA
+# SUSTAINABILITY & CARBON FOOTPRINT CONTENT
 # --------------------------------------------------
 SDG_MAPPING = {
     "plastic": [6, 12, 14],
@@ -530,45 +238,478 @@ SDG_MAPPING = {
 }
 
 IMPACT_MAPPING = {
-    "cardboard": [
-        "📦 <b>Cardboard Waste:</b>",
-        "• Virgin cardboard: emits approx. 0.5–0.9 kg CO₂/kg.",
-        "• Recycled cardboard: 0.2–0.4 kg CO₂/kg.",
-        "♻️ Recycling reduces water, energy use, and deforestation.",
-    ],
-    "plastic": [
-        "🧴 <b>Plastic Waste:</b>",
-        "• PET (bottles): 2.1–3.5 kg CO₂/kg.",
-        "• HDPE (containers): 1.7–2.8 kg CO₂/kg.",
-        "• General plastic avg: 3–6 kg CO₂/kg.",
-        "♻️ Recycling plastic saves up to 30–60% emissions.",
-    ],
-    "glass": [
-        "🍾 <b>Glass Waste:</b>",
-        "• New glass: 0.6–1.2 kg CO₂/kg due to melting.",
-        "• Recycled glass: 0.2–0.4 kg CO₂/kg.",
-        "♻️ Glass is 100% recyclable without quality loss.",
-    ],
-    "metal": [
-        "🥫 <b>Metal Waste:</b>",
-        "• Aluminum: 10–13 kg CO₂/kg (virgin).",
-        "• Aluminum (Recycled): 0.6–1 kg CO₂/kg.",
-        "• Steel: 1.8–2.5 kg CO₂/kg (60% less if recycled).",
-        "♻️ Recycling metals saves significant energy.",
-    ],
-    "paper": [
-        "📄 <b>Paper Waste:</b>",
-        "• Virgin paper: 1.8–2.5 kg CO₂/kg.",
-        "• Recycled paper: 0.9–1.5 kg CO₂/kg.",
-        "♻️ Recycling paper reduces landfill methane & preserves forests.",
-    ],
-    "trash": [
-        "🗑️ <b>Mixed General Trash:</b>",
-        "• Emissions vary widely depending on materials.",
-        "• Can exceed 5 kg CO₂/kg (esp. with food/plastic).",
-        "♻️ Waste separation reduces footprint significantly.",
-    ],
+    "cardboard": {
+        "summary": "Recycling cardboard reduces water use, energy consumption and deforestation.",
+        "points": [
+            "Virgin cardboard: approx. 0.5–0.9 kg CO₂/kg.",
+            "Recycled cardboard: approx. 0.2–0.4 kg CO₂/kg.",
+        ],
+    },
+    "plastic": {
+        "summary": "Recycling plastic saves up to 30–60% of emissions compared to virgin production.",
+        "points": [
+            "PET (bottles): approx. 2.1–3.5 kg CO₂/kg.",
+            "HDPE (containers): approx. 1.7–2.8 kg CO₂/kg.",
+            "General plastic average: approx. 3–6 kg CO₂/kg.",
+        ],
+    },
+    "glass": {
+        "summary": "Glass is 100% recyclable without loss of quality.",
+        "points": [
+            "New glass: approx. 0.6–1.2 kg CO₂/kg due to melting.",
+            "Recycled glass: approx. 0.2–0.4 kg CO₂/kg.",
+        ],
+    },
+    "metal": {
+        "summary": "Recycling metals saves substantial energy compared to mining and refining.",
+        "points": [
+            "Aluminum (virgin): approx. 10–13 kg CO₂/kg.",
+            "Aluminum (recycled): approx. 0.6–1 kg CO₂/kg.",
+            "Steel: approx. 1.8–2.5 kg CO₂/kg (60% less if recycled).",
+        ],
+    },
+    "paper": {
+        "summary": "Recycling paper reduces landfill methane and helps preserve forests.",
+        "points": [
+            "Virgin paper: approx. 1.8–2.5 kg CO₂/kg.",
+            "Recycled paper: approx. 0.9–1.5 kg CO₂/kg.",
+        ],
+    },
+    "trash": {
+        "summary": "Separating recyclable materials before disposal significantly reduces emissions.",
+        "points": [
+            "Emissions vary widely depending on material mix.",
+            "Can exceed 5 kg CO₂/kg when food waste and plastics are combined.",
+        ],
+    },
 }
+
+# --------------------------------------------------
+# PEARL & EMERALD APPLE-INSPIRED DESIGN SYSTEM
+# --------------------------------------------------
+st.markdown(
+    """
+<style>
+:root {
+    --pearl: #FAFAF7;
+    --forest: #203A32;
+    --emerald: #268568;
+    --emerald-dark: #1E6B53;
+    --mint: #E0EFE7;
+    --white: #FFFFFF;
+    --muted: #738078;
+    --border: #E6E9E3;
+    --hover: #F0F6F1;
+    --font-stack: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Segoe UI", sans-serif;
+}
+
+html, body, [class*="css"], .stApp {
+    font-family: var(--font-stack) !important;
+    background-color: var(--pearl) !important;
+    color: var(--forest) !important;
+}
+
+.stApp {
+    background-color: var(--pearl) !important;
+}
+
+.block-container {
+    max-width: 1080px !important;
+    padding-top: 1.4rem !important;
+    padding-bottom: 3rem !important;
+    padding-left: 1.5rem !important;
+    padding-right: 1.5rem !important;
+}
+
+header[data-testid="stHeader"] {
+    background-color: rgba(250, 250, 247, 0.92) !important;
+}
+
+p, .stMarkdown, li, span, label {
+    color: var(--forest);
+}
+
+/* Minimal Header */
+.brand-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 4px 0 18px 0;
+    margin-bottom: 36px;
+    border-bottom: 1px solid var(--border);
+}
+.brand-left {
+    display: flex;
+    align-items: baseline;
+    gap: 12px;
+    flex-wrap: wrap;
+}
+.brand-mark {
+    display: inline-block;
+    width: 10px;
+    height: 10px;
+    border-radius: 999px;
+    background-color: var(--emerald);
+    margin-right: 2px;
+}
+.brand-name {
+    font-size: 19px;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    color: var(--forest);
+}
+.brand-tagline {
+    font-size: 13.5px;
+    font-style: italic;
+    color: var(--muted);
+}
+
+/* Hero Section */
+.hero {
+    text-align: center;
+    max-width: 680px;
+    margin: 0 auto 38px auto;
+}
+.hero h1 {
+    font-size: clamp(32px, 5vw, 48px) !important;
+    font-weight: 700 !important;
+    line-height: 1.1 !important;
+    letter-spacing: -0.03em !important;
+    color: var(--forest) !important;
+    margin: 0 0 14px 0 !important;
+}
+.hero p {
+    font-size: 17px !important;
+    line-height: 1.55 !important;
+    color: var(--muted) !important;
+    margin: 0 auto !important;
+}
+
+/* Section Typography */
+.section-heading {
+    font-size: clamp(22px, 3vw, 28px);
+    font-weight: 600;
+    letter-spacing: -0.02em;
+    color: var(--forest);
+    margin: 8px 0 6px 0;
+}
+.section-sub {
+    font-size: 15px;
+    color: var(--muted);
+    margin: 0 0 18px 0;
+    line-height: 1.5;
+}
+
+/* Native Streamlit File Uploader */
+[data-testid="stFileUploader"] {
+    width: 100%;
+    margin-bottom: 8px;
+}
+[data-testid="stFileUploader"] section {
+    background-color: var(--white) !important;
+    border: 1.5px dashed #C7D4CC !important;
+    border-radius: 16px !important;
+    padding: 28px 24px !important;
+    transition: background-color 0.18s ease, border-color 0.18s ease !important;
+    box-shadow: 0 1px 2px rgba(32, 58, 50, 0.03);
+}
+[data-testid="stFileUploader"] section:hover {
+    background-color: var(--hover) !important;
+    border-color: var(--emerald) !important;
+}
+[data-testid="stFileUploader"] label,
+[data-testid="stFileUploader"] span,
+[data-testid="stFileUploader"] div {
+    color: var(--forest) !important;
+}
+[data-testid="stFileUploader"] small {
+    color: var(--muted) !important;
+    font-size: 13px !important;
+}
+[data-testid="stFileUploader"] button {
+    background-color: var(--emerald) !important;
+    color: var(--white) !important;
+    border: none !important;
+    border-radius: 999px !important;
+    padding: 8px 20px !important;
+    font-weight: 500 !important;
+    font-size: 14px !important;
+    transition: background-color 0.15s ease !important;
+}
+[data-testid="stFileUploader"] button:hover {
+    background-color: var(--emerald-dark) !important;
+}
+
+/* Buttons */
+div.stButton > button {
+    border-radius: 999px !important;
+    font-family: var(--font-stack) !important;
+    font-size: 15px !important;
+    font-weight: 500 !important;
+    padding: 10px 22px !important;
+    transition: background-color 0.15s ease, border-color 0.15s ease !important;
+}
+div.stButton > button[kind="primary"] {
+    background-color: var(--emerald) !important;
+    color: var(--white) !important;
+    border: 1px solid var(--emerald) !important;
+}
+div.stButton > button[kind="primary"]:hover {
+    background-color: var(--emerald-dark) !important;
+    border-color: var(--emerald-dark) !important;
+}
+div.stButton > button[kind="secondary"] {
+    background-color: var(--white) !important;
+    color: var(--forest) !important;
+    border: 1px solid var(--border) !important;
+}
+div.stButton > button[kind="secondary"]:hover {
+    background-color: var(--hover) !important;
+    border-color: #C7D4CC !important;
+}
+
+/* Surfaces & Cards */
+.surface-card {
+    background-color: var(--white);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 20px;
+    margin-bottom: 16px;
+    box-shadow: 0 1px 3px rgba(32, 58, 50, 0.04);
+}
+.preview-meta {
+    font-size: 13px;
+    color: var(--muted);
+    margin-top: 8px;
+    line-height: 1.4;
+    word-break: break-word;
+}
+.preview-meta strong {
+    color: var(--forest);
+    font-weight: 500;
+}
+
+/* Result Typography */
+.result-category {
+    font-size: 26px;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+    color: var(--forest);
+    margin: 2px 0 4px 0;
+}
+.result-caption {
+    font-size: 14px;
+    color: var(--muted);
+    margin: 0 0 14px 0;
+    line-height: 1.45;
+}
+.conf-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    font-size: 13.5px;
+    margin-bottom: 6px;
+}
+.conf-label {
+    color: var(--muted);
+    font-weight: 500;
+}
+.conf-value {
+    color: var(--forest);
+    font-weight: 600;
+    font-size: 15px;
+}
+.bar-track {
+    width: 100%;
+    height: 7px;
+    background-color: var(--mint);
+    border-radius: 999px;
+    overflow: hidden;
+    margin-bottom: 14px;
+}
+.bar-fill {
+    height: 100%;
+    background-color: var(--emerald);
+    border-radius: 999px;
+}
+.bar-fill.warn {
+    background-color: #B45309;
+}
+
+/* Top-3 Probabilities */
+.prob-title {
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--muted);
+    margin: 12px 0 8px 0;
+}
+.prob-row {
+    display: flex;
+    justify-content: space-between;
+    font-size: 13.5px;
+    color: var(--forest);
+    margin-bottom: 4px;
+}
+.prob-track {
+    width: 100%;
+    height: 5px;
+    background-color: #EFF3EE;
+    border-radius: 999px;
+    overflow: hidden;
+    margin-bottom: 9px;
+}
+
+/* Status & Notices */
+.notice-mint {
+    background-color: var(--mint);
+    color: var(--forest);
+    border-radius: 10px;
+    padding: 10px 13px;
+    font-size: 13.5px;
+    line-height: 1.45;
+    margin: 10px 0 4px 0;
+}
+.notice-amber {
+    background-color: #FFFBEB;
+    color: #78350F;
+    border: 1px solid #FDE68A;
+    border-radius: 10px;
+    padding: 10px 13px;
+    font-size: 13.5px;
+    line-height: 1.45;
+    margin: 10px 0 4px 0;
+}
+.notice-error {
+    background-color: #FEF2F2;
+    color: #991B1B;
+    border: 1px solid #FECACA;
+    border-radius: 10px;
+    padding: 10px 13px;
+    font-size: 13.5px;
+    line-height: 1.45;
+    margin: 8px 0;
+}
+
+/* Sustainability Section */
+.eco-card {
+    background-color: var(--white);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 20px 22px;
+    margin-top: 8px;
+}
+.eco-title {
+    font-size: 18px;
+    font-weight: 600;
+    color: var(--forest);
+    margin: 0 0 6px 0;
+    letter-spacing: -0.01em;
+}
+.eco-summary {
+    font-size: 14.5px;
+    color: var(--muted);
+    margin: 0 0 12px 0;
+    line-height: 1.5;
+}
+.eco-list {
+    margin: 0;
+    padding-left: 18px;
+    font-size: 14px;
+    color: var(--forest);
+    line-height: 1.65;
+}
+
+/* Image Rounding */
+[data-testid="stImage"] img {
+    border-radius: 12px;
+    border: 1px solid var(--border);
+}
+
+/* Subtle Class List Row */
+.class-row {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 8px;
+    margin-top: 16px;
+}
+.class-pill {
+    background-color: var(--mint);
+    color: var(--forest);
+    padding: 5px 13px;
+    border-radius: 999px;
+    font-size: 13px;
+    font-weight: 500;
+}
+
+/* Sidebar */
+[data-testid="stSidebar"],
+section[data-testid="stSidebar"],
+[data-testid="stSidebarContent"],
+[data-testid="stSidebarUserContent"] {
+    background-color: var(--white) !important;
+    border-right: 1px solid var(--border) !important;
+}
+[data-testid="stSidebar"] h1,
+[data-testid="stSidebar"] h2,
+[data-testid="stSidebar"] h3,
+[data-testid="stSidebar"] h4,
+[data-testid="stSidebar"] strong {
+    color: var(--forest) !important;
+}
+[data-testid="stSidebar"] p,
+[data-testid="stSidebar"] span,
+[data-testid="stSidebar"] label,
+[data-testid="stSidebar"] li {
+    color: var(--muted) !important;
+}
+[data-testid="stSidebar"] hr {
+    border-color: var(--border) !important;
+    margin: 16px 0 !important;
+}
+[data-testid="stSidebar"] details {
+    background-color: var(--pearl) !important;
+    border: 1px solid var(--border) !important;
+    border-radius: 12px !important;
+}
+[data-testid="stSidebar"] code {
+    background-color: var(--mint) !important;
+    color: var(--forest) !important;
+    border-radius: 6px !important;
+    padding: 2px 6px !important;
+    font-size: 12.5px !important;
+}
+
+/* Footer */
+.app-footer {
+    border-top: 1px solid var(--border);
+    margin-top: 40px;
+    padding-top: 18px;
+    font-size: 13px;
+    color: var(--muted);
+    line-height: 1.5;
+}
+
+/* Responsive adjustments */
+@media (max-width: 768px) {
+    .block-container {
+        padding-left: 1rem !important;
+        padding-right: 1rem !important;
+    }
+    .hero {
+        margin-bottom: 24px;
+    }
+    .brand-bar {
+        margin-bottom: 24px;
+    }
+    .surface-card, .eco-card {
+        padding: 16px;
+    }
+}
+</style>
+""",
+    unsafe_allow_html=True,
+)
 
 # --------------------------------------------------
 # LOAD MODEL (CACHED)
@@ -588,32 +729,49 @@ if HAS_TF and active_model_path:
     try:
         model = load_classifier_model(str(active_model_path))
     except Exception as e:
-        st.error(f"Error loading model from {active_model_path}: {e}")
+        st.error(f"We couldn't load the classification model: {e}")
 
 # --------------------------------------------------
-# SIDEBAR CONFIGURATION
+# SESSION STATE
+# --------------------------------------------------
+if "uploader_key" not in st.session_state:
+    st.session_state["uploader_key"] = 0
+if "classifai_pred_cache" not in st.session_state:
+    st.session_state["classifai_pred_cache"] = OrderedDict()
+if "classified_batch_sig" not in st.session_state:
+    st.session_state["classified_batch_sig"] = None
+
+
+def _reset_uploader():
+    st.session_state["uploader_key"] += 1
+    st.session_state["classified_batch_sig"] = None
+
+
+# --------------------------------------------------
+# SIDEBAR
 # --------------------------------------------------
 with st.sidebar:
-    st.markdown("### ⚙️ Classification Settings")
+    st.markdown("### Settings")
     confidence_threshold = st.slider(
-        "Low Confidence Warning Threshold (%)",
+        "Confidence warning threshold (%)",
         min_value=40.0,
         max_value=90.0,
         value=CALIBRATED_THRESHOLD,
         step=5.0,
-        help="Alerts the user when model confidence is low, indicating uncertain predictions.",
+        help="Predictions below this value are flagged for manual verification.",
     )
+
     st.markdown("---")
-    st.markdown("### ℹ️ Active Model Information")
-    st.markdown(f"**Loaded Architecture:** `{active_model_type}`")
-    st.markdown(f"**Source File:** `{active_model_path.name if active_model_path else 'None'}`")
-    st.markdown(f"**Target Classes ({len(CLASS_NAMES)}):**")
-    for i, c in enumerate(CLASS_NAMES):
-        st.markdown(f"  {i + 1}. {CLASS_ICONS.get(c, '•')} `{c}`")
+    st.markdown("### Model information")
+    st.markdown(f"**Architecture:** `{active_model_type}`")
+    st.markdown(f"**Model file:** `{active_model_path.name if active_model_path else 'None'}`")
+    st.markdown(f"**Input size:** `{ACTIVE_INPUT_SIZE[0]} × {ACTIVE_INPUT_SIZE[1]}`")
+    st.markdown("**Classes:**")
+    st.markdown(", ".join(f"`{c.capitalize()}`" for c in CLASS_NAMES))
 
     if EVAL_METRICS:
         st.markdown("---")
-        with st.expander("📊 Held-Out Test Evaluation", expanded=False):
+        with st.expander("Evaluation metrics", expanded=False):
             acc_val = EVAL_METRICS.get("overall_accuracy", 0) * 100
             f1_val = EVAL_METRICS.get("macro_f1", 0)
             lat_info = EVAL_METRICS.get("latency", {}) if isinstance(EVAL_METRICS.get("latency"), dict) else {}
@@ -621,230 +779,331 @@ with st.sidebar:
                 "average_latency_ms_per_image",
                 lat_info.get("batch_mean_ms_per_image", lat_info.get("single_image_mean_ms", 0)),
             )
-            st.metric("Official Test Accuracy", f"{acc_val:.2f}%")
+            st.metric("Official test accuracy", f"{acc_val:.2f}%")
             if DEDUP_METRICS:
-                st.metric("Deduplicated Unseen Acc", f"{DEDUP_METRICS.get('overall_accuracy', 0) * 100:.2f}%")
-            st.metric("Macro F1-Score", f"{f1_val:.4f}")
-            st.metric("Batch Latency / Image", f"{lat_val:.2f} ms")
+                st.metric("Deduplicated unseen", f"{DEDUP_METRICS.get('overall_accuracy', 0) * 100:.2f}%")
+            st.metric("Macro F1-score", f"{f1_val:.4f}")
+            st.metric("Batch latency / image", f"{lat_val:.2f} ms")
             n_official = EVAL_METRICS.get("num_samples", 4478)
-            cap = f"Model: {EVAL_METRICS.get('selected_model', 'Trained Model')} on {n_official:,} official test images"
+            cap = f"{EVAL_METRICS.get('selected_model', 'Trained model')} on {n_official:,} official test images"
             if DEDUP_METRICS:
-                cap += f" ({DEDUP_METRICS.get('num_samples', 0):,} strictly unseen after dedup)."
+                cap += f" ({DEDUP_METRICS.get('num_samples', 0):,} strictly unseen)."
             else:
                 cap += "."
             st.caption(cap)
 
     st.markdown("---")
-    st.caption("ClassifAI uses MobileNetV2 with transfer learning and ImageNet weights.")
+    st.caption("ClassifAI uses MobileNetV2 with transfer learning.")
 
 # --------------------------------------------------
-# HERO HEADER
+# HEADER & HERO
 # --------------------------------------------------
-off_pill = (
-    f'<span class="status-pill green">Official Test: {EVAL_METRICS.get("overall_accuracy", 0) * 100:.2f}%</span>'
-    if EVAL_METRICS
-    else ""
-)
-dedup_pill = (
-    f'<span class="status-pill cyan">Unseen Dedup: {DEDUP_METRICS.get("overall_accuracy", 0) * 100:.2f}%</span>'
-    if DEDUP_METRICS
-    else ""
-)
-
 st.markdown(
-    f"""
-<div class="hero-card">
-    <div class="hero-title">♻️ ClassifAI — Smart Waste Classifier</div>
-    <p class="hero-subtitle">
-        Upload a photo of waste to identify its material category, review top-3 model probabilities,
-        and explore recycling carbon-footprint savings &amp; UN Sustainable Development Goals.
-    </p>
-    <div class="pill-row">
-        <span class="status-pill">⚡ {active_model_type}</span>
-        {off_pill}
-        {dedup_pill}
-        <span class="status-pill">🎯 Warning Threshold: {confidence_threshold:.0f}%</span>
+    """
+<div class="brand-bar">
+    <div class="brand-left">
+        <span class="brand-mark"></span>
+        <span class="brand-name">ClassifAI</span>
+        <span class="brand-tagline">Intelligence for a cleaner tomorrow.</span>
     </div>
+</div>
+
+<div class="hero">
+    <h1>Waste less. Understand more.</h1>
+    <p>Identify waste, understand its category and take a step towards a cleaner environment.</p>
 </div>
 """,
     unsafe_allow_html=True,
 )
 
-if not HAS_TF:
-    st.warning(
-        "⏳ **TensorFlow is not available in the local environment.**\n\n"
-        f"The model file `{active_model_path.name if active_model_path else 'model'}` is present in `artifacts/models/`, "
-        "but TensorFlow is required to run inference locally.\n\n"
-        "Please install `requirements.txt` (or use Linux/WSL/Streamlit Cloud) and refresh this page."
-    )
-elif not model:
-    st.error(
-        "⚠️ **No trained model found!**\n\n"
-        "Please place `garbage_classifier.keras` (or fallback `garbage_classifier.h5`) into "
-        "`artifacts/models/` and follow `TRAINING_IN_COLAB.md`."
-    )
-
-# --------------------------------------------------
-# FAST UPLOAD & CLASSIFICATION WORKFLOW
-# --------------------------------------------------
-uploaded_file = st.file_uploader(
-    "Upload a waste photo (JPG, JPEG, PNG — max 10 MB; compressed photos under 500 KB upload fastest)",
-    type=["jpg", "jpeg", "png"],
-    key="uploader",
-)
-
-if uploaded_file is None:
+if not HAS_TF or not model:
     st.markdown(
-        """
-        <div class="class-chip-grid">
-            <div class="class-chip">📦 Cardboard</div>
-            <div class="class-chip">🍾 Glass</div>
-            <div class="class-chip">🥫 Metal</div>
-            <div class="class-chip">📄 Paper</div>
-            <div class="class-chip">🧴 Plastic</div>
-            <div class="class-chip">🗑️ Trash</div>
-        </div>
-        """,
+        '<div class="notice-error">The classification model is currently unavailable. '
+        "Check that TensorFlow is installed and the model file is present in <code>artifacts/models/</code>.</div>",
         unsafe_allow_html=True,
     )
-elif model:
-    try:
-        file_bytes = uploaded_file.getvalue()
-        img_hash = hashlib.sha256(file_bytes).hexdigest()
-        preview_bytes, batch_tensor, (orig_w, orig_h) = decode_and_build_preview(
-            file_bytes, image_size=ACTIVE_INPUT_SIZE
+
+# --------------------------------------------------
+# UPLOAD SECTION
+# --------------------------------------------------
+st.markdown('<div class="section-heading">Let\'s identify your waste.</div>', unsafe_allow_html=True)
+st.markdown(
+    '<p class="section-sub">Drop your images here or choose files from your device. Supports JPG, JPEG and PNG.</p>',
+    unsafe_allow_html=True,
+)
+
+uploaded_files = st.file_uploader(
+    "Choose images",
+    type=["jpg", "jpeg", "png"],
+    accept_multiple_files=True,
+    key=f"uploader_{st.session_state['uploader_key']}",
+    label_visibility="collapsed",
+)
+
+# Subtle category chips when idle
+if not uploaded_files:
+    st.markdown(
+        '<div class="class-row">'
+        + "".join(f'<span class="class-pill">{c.capitalize()}</span>' for c in CLASS_NAMES)
+        + "</div>",
+        unsafe_allow_html=True,
+    )
+else:
+    # Decode once per unique file hash and separate invalid images cleanly
+    valid_items = []
+    invalid_items = []
+    seen_hashes = {}
+
+    for uf in uploaded_files:
+        try:
+            file_bytes = uf.getvalue()
+            if not file_bytes:
+                invalid_items.append({"name": uf.name, "reason": "Empty file."})
+                continue
+            img_hash = hashlib.sha256(file_bytes).hexdigest()
+            preview_bytes, batch_tensor, (orig_w, orig_h) = decode_and_build_preview(
+                file_bytes, image_size=ACTIVE_INPUT_SIZE
+            )
+            is_dup = img_hash in seen_hashes
+            seen_hashes[img_hash] = uf.name
+            valid_items.append(
+                {
+                    "name": uf.name,
+                    "size_bytes": len(file_bytes),
+                    "hash": img_hash,
+                    "preview_bytes": preview_bytes,
+                    "tensor": batch_tensor,
+                    "dims": (orig_w, orig_h),
+                    "is_duplicate": is_dup,
+                }
+            )
+        except Exception:
+            invalid_items.append({"name": uf.name, "reason": "We couldn't read this image. Try another file."})
+
+    total_valid = len(valid_items)
+    dup_count = sum(1 for item in valid_items if item["is_duplicate"])
+    batch_sig = tuple(item["hash"] for item in valid_items)
+
+    # Selection summary bar & actions
+    summary_parts = [f"**{total_valid} {'image' if total_valid == 1 else 'images'} selected**"]
+    if dup_count > 0:
+        summary_parts.append(f"({dup_count} duplicate {'copy' if dup_count == 1 else 'copies'} reused from cache)")
+    st.markdown(" ".join(summary_parts))
+
+    act_col1, act_col2, _ = st.columns([1.2, 1.0, 2.8])
+    with act_col1:
+        classify_clicked = st.button(
+            "Classify image" if total_valid == 1 else "Classify images",
+            type="primary",
+            disabled=(total_valid == 0 or model is None),
+            use_container_width=True,
         )
-        size_kb = len(file_bytes) / 1024.0
-    except Exception as e:
-        st.error(f"Could not read uploaded image: {e}")
-        st.stop()
+    with act_col2:
+        st.button(
+            "Clear selection",
+            type="secondary",
+            on_click=_reset_uploader,
+            use_container_width=True,
+        )
 
-    # Cache predictions in session_state per (image hash, model name) so threshold slider reruns are instant
-    pred_cache = st.session_state.setdefault("classifai_pred_cache", {})
-    cache_key = f"{active_model_path.name if active_model_path else 'none'}:{img_hash}"
-
-    col1, col2, col3 = st.columns([1.05, 1.15, 1.0], gap="medium")
-
-    with col1:
-        st.markdown('<div class="section-header">📸 Uploaded Image</div>', unsafe_allow_html=True)
-        st.image(preview_bytes, use_container_width=True)
+    for inv in invalid_items:
         st.markdown(
-            f'<div class="meta-caption">File: <b>{uploaded_file.name}</b> &bull; {size_kb:.0f} KB &bull; {orig_w}×{orig_h}px &rarr; {ACTIVE_INPUT_SIZE[0]}×{ACTIVE_INPUT_SIZE[1]}px</div>',
+            f'<div class="notice-error"><strong>{inv["name"]}:</strong> {inv["reason"]}</div>',
             unsafe_allow_html=True,
         )
-        classify_btn = st.button("Classify Waste", type="primary")
 
-    if classify_btn or cache_key in pred_cache:
-        if cache_key not in pred_cache:
-            with st.spinner("Analyzing material..."):
-                preds = model.predict(batch_tensor, verbose=0)
-                pred_cache[cache_key] = preds[0].astype(np.float32)
+    if classify_clicked:
+        st.session_state["classified_batch_sig"] = batch_sig
 
-        summary = get_prediction_summary(
-            pred_cache[cache_key],
-            CLASS_NAMES,
-            confidence_threshold=confidence_threshold,
-        )
-        prediction = summary["prediction"]
-        confidence = summary["confidence"]
-        sdgs = SDG_MAPPING.get(prediction, [])
-        impact = IMPACT_MAPPING.get(prediction, [])
-        is_low_confidence = summary["is_low_confidence"]
-        is_ambiguous = summary["is_ambiguous"]
+    should_show_results = (
+        model is not None
+        and total_valid > 0
+        and st.session_state.get("classified_batch_sig") == batch_sig
+    )
 
-        if confidence >= 80.0:
-            conf_color = "#4ade80"
-        elif confidence >= confidence_threshold:
-            conf_color = "#facc15"
+    # Show clean thumbnail previews before classification
+    if total_valid > 0 and not should_show_results:
+        n_cols = min(4, total_valid)
+        for row_start in range(0, total_valid, n_cols):
+            cols = st.columns(n_cols, gap="medium")
+            for offset, col in enumerate(cols):
+                idx = row_start + offset
+                if idx >= total_valid:
+                    break
+                item = valid_items[idx]
+                with col:
+                    st.image(item["preview_bytes"], use_container_width=True)
+                    dup_note = " · Duplicate" if item["is_duplicate"] else ""
+                    st.markdown(
+                        f'<div class="preview-meta"><strong>{item["name"]}</strong><br>'
+                        f'{format_file_size(item["size_bytes"])} · {item["dims"][0]}×{item["dims"][1]}{dup_note}</div>',
+                        unsafe_allow_html=True,
+                    )
+
+    # Run batched inference and render results
+    if should_show_results:
+        model_key = f"{active_model_path.name if active_model_path else 'none'}:{ACTIVE_INPUT_SIZE[0]}x{ACTIVE_INPUT_SIZE[1]}"
+        with st.spinner("Classifying images..."):
+            probs_map = predict_batch_with_cache(
+                model,
+                valid_items,
+                model_key=model_key,
+                cache=st.session_state["classifai_pred_cache"],
+                batch_size=INFERENCE_BATCH_SIZE,
+            )
+
+        st.markdown("---")
+        if total_valid == 1:
+            st.markdown('<div class="section-heading">Your results</div>', unsafe_allow_html=True)
         else:
-            conf_color = "#fb923c"
-
-        accent = CLASS_ACCENTS.get(prediction, "#facc15")
-        icon = CLASS_ICONS.get(prediction, "♻️")
-
-        with col2:
-            st.markdown('<div class="section-header">🎯 Classification Result</div>', unsafe_allow_html=True)
-
+            st.markdown('<div class="section-heading">Your classification results</div>', unsafe_allow_html=True)
             st.markdown(
-                f"""
-            <div class="prediction-card">
-                <div class="pred-class" style="color:{accent};">
-                    {icon} {prediction}
-                </div>
-                <div class="muted-label">Statistical Model Confidence</div>
-                <div class="pred-conf" style="color:{conf_color};">
-                    {confidence:.2f}%
-                </div>
-                <div class="conf-track">
-                    <div class="conf-fill" style="width:{min(100.0, max(0.0, confidence)):.1f}%; background:{conf_color};"></div>
-                </div>
-            </div>
-            """,
+                f'<p class="section-sub">Successfully classified {total_valid} images.</p>',
                 unsafe_allow_html=True,
             )
 
-            if is_low_confidence:
+        detected_classes = []
+
+        def _render_result_details(summary, filename, dims, size_bytes, is_dup):
+            pred = summary["prediction"]
+            pred_title = pred.capitalize()
+            conf = summary["confidence"]
+            is_low = summary["is_low_confidence"]
+            is_amb = summary["is_ambiguous"]
+            bar_class = "bar-fill warn" if is_low else "bar-fill"
+
+            st.markdown(f'<div class="result-category">{pred_title}</div>', unsafe_allow_html=True)
+            st.markdown(
+                f'<p class="result-caption">Your image was identified as {pred} waste.</p>',
+                unsafe_allow_html=True,
+            )
+            st.markdown(
+                f'<div class="conf-header">'
+                f'<span class="conf-label">Model confidence</span>'
+                f'<span class="conf-value">{conf:.1f}%</span>'
+                f'</div>'
+                f'<div class="bar-track"><div class="{bar_class}" style="width:{min(100.0, max(0.0, conf)):.1f}%;"></div></div>',
+                unsafe_allow_html=True,
+            )
+
+            if is_low:
                 st.markdown(
-                    f"""
-                <div class="warning-box">
-                    ⚠️ <b>Low Confidence / Possible Unsupported Image ({confidence:.1f}% &lt; {confidence_threshold:.0f}% threshold)</b><br>
-                    The model is uncertain about this classification. The item might be partially obscured,
-                    contain mixed materials, have unusual lighting, or fall outside the 6 waste categories. Please verify manually.
-                </div>
-                """,
+                    f'<div class="notice-amber">Confidence ({conf:.1f}%) is below the {confidence_threshold:.0f}% threshold. '
+                    f'Please verify this item manually.</div>',
                     unsafe_allow_html=True,
                 )
-            elif is_ambiguous:
+            elif is_amb:
                 st.markdown(
-                    f"""
-                <div class="warning-box">
-                    ⚠️ <b>Closely Contested Prediction</b><br>
-                    Top choice <b>{prediction.capitalize()} ({confidence:.1f}%)</b> is close to
-                    <b>{summary['runner_up'].capitalize()} ({summary['runner_up_confidence']:.1f}%)</b>.
-                    Please double-check the material type.
-                </div>
-                """,
+                    f'<div class="notice-amber">Close match between <strong>{pred_title}</strong> ({conf:.1f}%) '
+                    f'and <strong>{summary["runner_up"].capitalize()}</strong> ({summary["runner_up_confidence"]:.1f}%). '
+                    f'Consider checking the material.</div>',
+                    unsafe_allow_html=True,
+                )
+            else:
+                st.markdown(
+                    f'<div class="notice-mint">High-confidence identification ({conf:.1f}%).</div>',
                     unsafe_allow_html=True,
                 )
 
-            # Top-3 Class Probabilities
-            top3_html = ['<div class="top3-card"><div class="muted-label" style="margin-top:0; margin-bottom:4px;">Top-3 Class Probabilities</div>']
-            for cls_name, pct in summary["top3"]:
-                bar_col = CLASS_ACCENTS.get(cls_name, "#38bdf8")
-                c_icon = CLASS_ICONS.get(cls_name, "•")
+            # Top-3 horizontal probability bars
+            top3_html = ['<div class="prob-title">Top three probabilities</div>']
+            for rank, (cls_name, pct) in enumerate(summary["top3"]):
+                fill_color = "#268568" if rank == 0 else "#9EC4B4"
                 top3_html.append(
-                    f'<div class="top3-row"><span>{c_icon} {cls_name.capitalize()}</span><span>{pct:.1f}%</span></div>'
-                    f'<div class="top3-track"><div class="conf-fill" style="width:{min(100.0, max(0.0, pct)):.1f}%; background:{bar_col};"></div></div>'
+                    f'<div class="prob-row"><span>{cls_name.capitalize()}</span><span>{pct:.1f}%</span></div>'
+                    f'<div class="prob-track"><div class="bar-fill" style="width:{min(100.0, max(0.0, pct)):.1f}%; background-color:{fill_color};"></div></div>'
                 )
-            top3_html.append("</div>")
             st.markdown("".join(top3_html), unsafe_allow_html=True)
 
-            # SDG Icons
-            if sdgs:
-                st.markdown(
-                    '<div style="font-weight:700; font-size:13px; color:#e2e8f0; margin-bottom:8px;">Related UN Sustainable Development Goals</div>',
-                    unsafe_allow_html=True,
-                )
-                sdg_cols = st.columns(len(sdgs))
-                for c_box, num in zip(sdg_cols, sdgs):
-                    with c_box:
-                        sdg_icon_path = SDG_DIR / f"sdg_{num}.png"
-                        if sdg_icon_path.exists():
-                            st.image(str(sdg_icon_path), use_container_width=True)
-                        else:
-                            st.caption(f"SDG {num}")
-
-        with col3:
-            st.markdown('<div class="section-header eco">🌱 Carbon Footprint Awareness</div>', unsafe_allow_html=True)
-            for line in impact:
-                st.markdown(f'<div class="impact-box">{line}</div>', unsafe_allow_html=True)
+            dup_note = " · Duplicate" if is_dup else ""
             st.markdown(
-                f'<div class="impact-box" style="margin-top:10px; border-left-color:#34d399;">✅ Classified as <b>{prediction.capitalize()}</b> — recycle cleanly when uncontaminated.</div>',
+                f'<div class="preview-meta"><strong>{filename}</strong> · {format_file_size(size_bytes)} · {dims[0]}×{dims[1]}{dup_note}</div>',
                 unsafe_allow_html=True,
             )
 
-st.markdown("---")
-st.caption(
-    "Disclaimer: Classification results reflect statistical probabilities generated by MobileNetV2 and are not guaranteed "
-    "to be 100% correct. SDG indicators and carbon estimates are provided for environmental education and awareness."
+        if total_valid == 1:
+            item = valid_items[0]
+            ckey = f"{model_key}:{item['hash']}"
+            summary = get_prediction_summary(
+                probs_map[ckey], CLASS_NAMES, confidence_threshold=confidence_threshold
+            )
+            detected_classes.append(summary["prediction"])
+
+            c_img, c_res = st.columns([1.0, 1.2], gap="large")
+            with c_img:
+                st.image(item["preview_bytes"], use_container_width=True)
+            with c_res:
+                _render_result_details(summary, item["name"], item["dims"], item["size_bytes"], item["is_duplicate"])
+        else:
+            grid_cols = 2 if total_valid == 2 else 3
+            for row_start in range(0, total_valid, grid_cols):
+                cols = st.columns(grid_cols, gap="large")
+                for offset, col in enumerate(cols):
+                    idx = row_start + offset
+                    if idx >= total_valid:
+                        break
+                    item = valid_items[idx]
+                    ckey = f"{model_key}:{item['hash']}"
+                    summary = get_prediction_summary(
+                        probs_map[ckey], CLASS_NAMES, confidence_threshold=confidence_threshold
+                    )
+                    detected_classes.append(summary["prediction"])
+                    with col:
+                        st.image(item["preview_bytes"], use_container_width=True)
+                        _render_result_details(
+                            summary, item["name"], item["dims"], item["size_bytes"], item["is_duplicate"]
+                        )
+
+        # Sustainability & SDG insights for unique detected categories
+        unique_detected = list(dict.fromkeys(detected_classes))
+        if unique_detected:
+            st.markdown("---")
+            st.markdown('<div class="section-heading">Environmental impact</div>', unsafe_allow_html=True)
+            st.markdown(
+                '<p class="section-sub">Approximate carbon footprint references and related UN Sustainable Development Goals.</p>',
+                unsafe_allow_html=True,
+            )
+
+            for cls_name in unique_detected:
+                info = IMPACT_MAPPING.get(cls_name)
+                sdgs = SDG_MAPPING.get(cls_name, [])
+                if not info:
+                    continue
+                eco_left, eco_right = st.columns([2.2, 1.0], gap="large")
+                with eco_left:
+                    bullets = "".join(f"<li>{pt}</li>" for pt in info["points"])
+                    st.markdown(
+                        f'<div class="eco-card">'
+                        f'<div class="eco-title">{cls_name.capitalize()}</div>'
+                        f'<p class="eco-summary">{info["summary"]}</p>'
+                        f'<ul class="eco-list">{bullets}</ul>'
+                        f'</div>',
+                        unsafe_allow_html=True,
+                    )
+                with eco_right:
+                    if sdgs:
+                        st.markdown('<div class="prob-title" style="margin-top:8px;">Related SDGs</div>', unsafe_allow_html=True)
+                        s_cols = st.columns(len(sdgs))
+                        for sc, num in zip(s_cols, sdgs):
+                            with sc:
+                                p = SDG_DIR / f"sdg_{num}.png"
+                                if p.exists():
+                                    st.image(str(p), use_container_width=True)
+                                else:
+                                    st.caption(f"SDG {num}")
+
+        st.markdown("<div style='height:18px;'></div>", unsafe_allow_html=True)
+        st.button("Classify another set of images", type="secondary", on_click=_reset_uploader)
+
+# --------------------------------------------------
+# FOOTER
+# --------------------------------------------------
+st.markdown(
+    """
+<div class="app-footer">
+    Classification results reflect statistical probabilities generated by MobileNetV2 and are not guaranteed to be 100% accurate.
+    Carbon footprint figures and SDG indicators are provided for environmental awareness.
+</div>
+""",
+    unsafe_allow_html=True,
 )
