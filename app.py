@@ -1,3 +1,4 @@
+import base64
 import hashlib
 import io
 import json
@@ -315,14 +316,15 @@ html, body, [class*="css"], .stApp {
 
 .block-container {
     max-width: 1080px !important;
-    padding-top: 1.4rem !important;
+    padding-top: 4.5rem !important;
     padding-bottom: 3rem !important;
     padding-left: 1.5rem !important;
     padding-right: 1.5rem !important;
 }
 
 header[data-testid="stHeader"] {
-    background-color: rgba(250, 250, 247, 0.92) !important;
+    background-color: var(--pearl) !important;
+    border-bottom: none !important;
 }
 
 p, .stMarkdown, li, span, label {
@@ -331,11 +333,13 @@ p, .stMarkdown, li, span, label {
 
 /* Minimal Header */
 .brand-bar {
+    position: relative;
+    z-index: 1;
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 4px 0 18px 0;
-    margin-bottom: 36px;
+    padding: 0 0 14px 0;
+    margin-bottom: 24px;
     border-bottom: 1px solid var(--border);
 }
 .brand-left {
@@ -368,7 +372,7 @@ p, .stMarkdown, li, span, label {
 .hero {
     text-align: center;
     max-width: 680px;
-    margin: 0 auto 38px auto;
+    margin: 0 auto 24px auto;
 }
 .hero h1 {
     font-size: clamp(32px, 5vw, 48px) !important;
@@ -426,7 +430,7 @@ p, .stMarkdown, li, span, label {
     color: var(--muted) !important;
     font-size: 13px !important;
 }
-[data-testid="stFileUploader"] button {
+[data-testid="stFileUploaderDropzone"] button {
     background-color: var(--emerald) !important;
     color: var(--white) !important;
     border: none !important;
@@ -436,8 +440,24 @@ p, .stMarkdown, li, span, label {
     font-size: 14px !important;
     transition: background-color 0.15s ease !important;
 }
-[data-testid="stFileUploader"] button:hover {
+[data-testid="stFileUploaderDropzone"] button:hover {
     background-color: var(--emerald-dark) !important;
+}
+/* Keep uploaded-file remove/pagination icon buttons small and clean */
+[data-testid="stFileUploaderFile"] button,
+[data-testid="stFileUploaderDeleteBtn"] button,
+[data-testid="stFileUploaderPagination"] button {
+    background-color: transparent !important;
+    color: var(--muted) !important;
+    border: none !important;
+    padding: 4px !important;
+    border-radius: 6px !important;
+}
+[data-testid="stFileUploaderFile"] button:hover,
+[data-testid="stFileUploaderDeleteBtn"] button:hover,
+[data-testid="stFileUploaderPagination"] button:hover {
+    background-color: var(--hover) !important;
+    color: var(--forest) !important;
 }
 
 /* Buttons */
@@ -477,10 +497,66 @@ div.stButton > button[kind="secondary"]:hover {
     margin-bottom: 16px;
     box-shadow: 0 1px 3px rgba(32, 58, 50, 0.04);
 }
+/* Compact Result & Preview Thumbnails (~1.25 inch = 120px max) */
+.result-card {
+    background-color: var(--white);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 18px 20px;
+    margin-bottom: 14px;
+    box-shadow: 0 1px 3px rgba(32, 58, 50, 0.04);
+    display: flex;
+    gap: 18px;
+    align-items: flex-start;
+}
+.thumb-box {
+    flex: 0 0 116px;
+    width: 116px;
+    height: 116px;
+    border-radius: 12px;
+    overflow: hidden;
+    border: 1px solid var(--border);
+    background-color: var(--pearl);
+}
+.thumb-box img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+}
+.result-body {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+.preview-chip {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    background-color: var(--white);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 10px 12px;
+    margin-bottom: 10px;
+}
+.preview-chip-img {
+    flex: 0 0 64px;
+    width: 64px;
+    height: 64px;
+    border-radius: 8px;
+    overflow: hidden;
+    border: 1px solid var(--border);
+    background-color: var(--pearl);
+}
+.preview-chip-img img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+}
 .preview-meta {
     font-size: 13px;
     color: var(--muted);
-    margin-top: 8px;
+    margin-top: 6px;
     line-height: 1.4;
     word-break: break-word;
 }
@@ -491,17 +567,18 @@ div.stButton > button[kind="secondary"]:hover {
 
 /* Result Typography */
 .result-category {
-    font-size: 26px;
+    font-size: 24px;
     font-weight: 600;
     letter-spacing: -0.02em;
     color: var(--forest);
-    margin: 2px 0 4px 0;
+    margin: 0 0 2px 0;
+    line-height: 1.15;
 }
 .result-caption {
-    font-size: 14px;
+    font-size: 13.5px;
     color: var(--muted);
-    margin: 0 0 14px 0;
-    line-height: 1.45;
+    margin: 0 0 10px 0;
+    line-height: 1.4;
 }
 .conf-header {
     display: flex;
@@ -693,14 +770,25 @@ section[data-testid="stSidebar"],
 /* Responsive adjustments */
 @media (max-width: 768px) {
     .block-container {
+        padding-top: 4rem !important;
         padding-left: 1rem !important;
         padding-right: 1rem !important;
     }
     .hero {
-        margin-bottom: 24px;
+        margin-bottom: 18px;
     }
     .brand-bar {
-        margin-bottom: 24px;
+        margin-bottom: 18px;
+    }
+    .result-card {
+        flex-direction: column;
+        padding: 14px;
+        gap: 12px;
+    }
+    .thumb-box {
+        width: 96px;
+        height: 96px;
+        flex: 0 0 96px;
     }
     .surface-card, .eco-card {
         padding: 16px;
@@ -921,9 +1009,9 @@ else:
         and st.session_state.get("classified_batch_sig") == batch_sig
     )
 
-    # Show clean thumbnail previews before classification
+    # Show compact thumbnail previews before classification (~64x64px chips)
     if total_valid > 0 and not should_show_results:
-        n_cols = min(4, total_valid)
+        n_cols = min(3, total_valid)
         for row_start in range(0, total_valid, n_cols):
             cols = st.columns(n_cols, gap="medium")
             for offset, col in enumerate(cols):
@@ -931,16 +1019,19 @@ else:
                 if idx >= total_valid:
                     break
                 item = valid_items[idx]
+                b64_img = base64.b64encode(item["preview_bytes"]).decode("ascii")
+                dup_note = " · Duplicate" if item["is_duplicate"] else ""
                 with col:
-                    st.image(item["preview_bytes"], use_container_width=True)
-                    dup_note = " · Duplicate" if item["is_duplicate"] else ""
                     st.markdown(
-                        f'<div class="preview-meta"><strong>{item["name"]}</strong><br>'
-                        f'{format_file_size(item["size_bytes"])} · {item["dims"][0]}×{item["dims"][1]}{dup_note}</div>',
+                        f'<div class="preview-chip">'
+                        f'<div class="preview-chip-img"><img src="data:image/jpeg;base64,{b64_img}" alt="{item["name"]}"></div>'
+                        f'<div class="preview-meta" style="margin-top:0;"><strong>{item["name"]}</strong><br>'
+                        f'{format_file_size(item["size_bytes"])} · {item["dims"][0]}×{item["dims"][1]}{dup_note}</div>'
+                        f'</div>',
                         unsafe_allow_html=True,
                     )
 
-    # Run batched inference and render results
+    # Run batched inference and render compact, result-first cards immediately on top
     if should_show_results:
         model_key = f"{active_model_path.name if active_model_path else 'none'}:{ACTIVE_INPUT_SIZE[0]}x{ACTIVE_INPUT_SIZE[1]}"
         with st.spinner("Classifying images..."):
@@ -964,135 +1055,104 @@ else:
 
         detected_classes = []
 
-        def _render_result_details(summary, filename, dims, size_bytes, is_dup):
+        def _build_result_card_html(item, summary):
             pred = summary["prediction"]
             pred_title = pred.capitalize()
             conf = summary["confidence"]
             is_low = summary["is_low_confidence"]
             is_amb = summary["is_ambiguous"]
             bar_class = "bar-fill warn" if is_low else "bar-fill"
-
-            st.markdown(f'<div class="result-category">{pred_title}</div>', unsafe_allow_html=True)
-            st.markdown(
-                f'<p class="result-caption">Your image was identified as {pred} waste.</p>',
-                unsafe_allow_html=True,
-            )
-            st.markdown(
-                f'<div class="conf-header">'
-                f'<span class="conf-label">Model confidence</span>'
-                f'<span class="conf-value">{conf:.1f}%</span>'
-                f'</div>'
-                f'<div class="bar-track"><div class="{bar_class}" style="width:{min(100.0, max(0.0, conf)):.1f}%;"></div></div>',
-                unsafe_allow_html=True,
-            )
+            b64_img = base64.b64encode(item["preview_bytes"]).decode("ascii")
+            dup_note = " · Duplicate" if item["is_duplicate"] else ""
 
             if is_low:
-                st.markdown(
+                notice_html = (
                     f'<div class="notice-amber">Confidence ({conf:.1f}%) is below the {confidence_threshold:.0f}% threshold. '
-                    f'Please verify this item manually.</div>',
-                    unsafe_allow_html=True,
+                    f'Please verify manually.</div>'
                 )
             elif is_amb:
-                st.markdown(
-                    f'<div class="notice-amber">Close match between <strong>{pred_title}</strong> ({conf:.1f}%) '
-                    f'and <strong>{summary["runner_up"].capitalize()}</strong> ({summary["runner_up_confidence"]:.1f}%). '
-                    f'Consider checking the material.</div>',
-                    unsafe_allow_html=True,
+                notice_html = (
+                    f'<div class="notice-amber">Close match: <strong>{pred_title}</strong> ({conf:.1f}%) vs '
+                    f'<strong>{summary["runner_up"].capitalize()}</strong> ({summary["runner_up_confidence"]:.1f}%).</div>'
                 )
             else:
-                st.markdown(
-                    f'<div class="notice-mint">High-confidence identification ({conf:.1f}%).</div>',
-                    unsafe_allow_html=True,
-                )
+                notice_html = f'<div class="notice-mint">High-confidence identification ({conf:.1f}%).</div>'
 
-            # Top-3 horizontal probability bars
-            top3_html = ['<div class="prob-title">Top three probabilities</div>']
+            prob_rows = []
             for rank, (cls_name, pct) in enumerate(summary["top3"]):
                 fill_color = "#268568" if rank == 0 else "#9EC4B4"
-                top3_html.append(
+                prob_rows.append(
                     f'<div class="prob-row"><span>{cls_name.capitalize()}</span><span>{pct:.1f}%</span></div>'
                     f'<div class="prob-track"><div class="bar-fill" style="width:{min(100.0, max(0.0, pct)):.1f}%; background-color:{fill_color};"></div></div>'
                 )
-            st.markdown("".join(top3_html), unsafe_allow_html=True)
 
-            dup_note = " · Duplicate" if is_dup else ""
-            st.markdown(
-                f'<div class="preview-meta"><strong>{filename}</strong> · {format_file_size(size_bytes)} · {dims[0]}×{dims[1]}{dup_note}</div>',
-                unsafe_allow_html=True,
+            return (
+                f'<div class="result-card">'
+                f'  <div class="thumb-box"><img src="data:image/jpeg;base64,{b64_img}" alt="{item["name"]}"></div>'
+                f'  <div class="result-body">'
+                f'    <div class="result-category">{pred_title}</div>'
+                f'    <p class="result-caption">Identified as {pred} waste · <strong>{item["name"]}</strong> ({format_file_size(item["size_bytes"])}{dup_note})</p>'
+                f'    <div class="conf-header">'
+                f'      <span class="conf-label">Model confidence</span>'
+                f'      <span class="conf-value">{conf:.1f}%</span>'
+                f'    </div>'
+                f'    <div class="bar-track" style="margin-bottom:8px;"><div class="{bar_class}" style="width:{min(100.0, max(0.0, conf)):.1f}%;"></div></div>'
+                f'    {notice_html}'
+                f'    <div class="prob-title" style="margin:8px 0 4px 0;">Top three probabilities</div>'
+                f'    {"".join(prob_rows)}'
+                f'  </div>'
+                f'</div>'
             )
 
-        if total_valid == 1:
-            item = valid_items[0]
-            ckey = f"{model_key}:{item['hash']}"
-            summary = get_prediction_summary(
-                probs_map[ckey], CLASS_NAMES, confidence_threshold=confidence_threshold
-            )
-            detected_classes.append(summary["prediction"])
+        grid_cols = 1 if total_valid == 1 else 2
+        for row_start in range(0, total_valid, grid_cols):
+            cols = st.columns(grid_cols, gap="medium")
+            for offset, col in enumerate(cols):
+                idx = row_start + offset
+                if idx >= total_valid:
+                    break
+                item = valid_items[idx]
+                ckey = f"{model_key}:{item['hash']}"
+                summary = get_prediction_summary(
+                    probs_map[ckey], CLASS_NAMES, confidence_threshold=confidence_threshold
+                )
+                detected_classes.append(summary["prediction"])
+                with col:
+                    st.markdown(_build_result_card_html(item, summary), unsafe_allow_html=True)
 
-            c_img, c_res = st.columns([1.0, 1.2], gap="large")
-            with c_img:
-                st.image(item["preview_bytes"], use_container_width=True)
-            with c_res:
-                _render_result_details(summary, item["name"], item["dims"], item["size_bytes"], item["is_duplicate"])
-        else:
-            grid_cols = 2 if total_valid == 2 else 3
-            for row_start in range(0, total_valid, grid_cols):
-                cols = st.columns(grid_cols, gap="large")
-                for offset, col in enumerate(cols):
-                    idx = row_start + offset
-                    if idx >= total_valid:
-                        break
-                    item = valid_items[idx]
-                    ckey = f"{model_key}:{item['hash']}"
-                    summary = get_prediction_summary(
-                        probs_map[ckey], CLASS_NAMES, confidence_threshold=confidence_threshold
-                    )
-                    detected_classes.append(summary["prediction"])
-                    with col:
-                        st.image(item["preview_bytes"], use_container_width=True)
-                        _render_result_details(
-                            summary, item["name"], item["dims"], item["size_bytes"], item["is_duplicate"]
-                        )
-
-        # Sustainability & SDG insights for unique detected categories
+        # Sustainability & SDG insights immediately below compact results
         unique_detected = list(dict.fromkeys(detected_classes))
         if unique_detected:
-            st.markdown("---")
-            st.markdown('<div class="section-heading">Environmental impact</div>', unsafe_allow_html=True)
-            st.markdown(
-                '<p class="section-sub">Approximate carbon footprint references and related UN Sustainable Development Goals.</p>',
-                unsafe_allow_html=True,
-            )
-
+            st.markdown('<div class="section-heading" style="margin-top:20px;">Environmental impact</div>', unsafe_allow_html=True)
             for cls_name in unique_detected:
                 info = IMPACT_MAPPING.get(cls_name)
                 sdgs = SDG_MAPPING.get(cls_name, [])
                 if not info:
                     continue
-                eco_left, eco_right = st.columns([2.2, 1.0], gap="large")
+                eco_left, eco_right = st.columns([2.4, 1.0], gap="medium")
                 with eco_left:
                     bullets = "".join(f"<li>{pt}</li>" for pt in info["points"])
                     st.markdown(
-                        f'<div class="eco-card">'
+                        f'<div class="eco-card" style="padding:16px 18px; margin-top:4px;">'
                         f'<div class="eco-title">{cls_name.capitalize()}</div>'
-                        f'<p class="eco-summary">{info["summary"]}</p>'
+                        f'<p class="eco-summary" style="margin-bottom:8px;">{info["summary"]}</p>'
                         f'<ul class="eco-list">{bullets}</ul>'
                         f'</div>',
                         unsafe_allow_html=True,
                     )
                 with eco_right:
                     if sdgs:
-                        st.markdown('<div class="prob-title" style="margin-top:8px;">Related SDGs</div>', unsafe_allow_html=True)
+                        st.markdown('<div class="prob-title" style="margin-top:6px;">Related SDGs</div>', unsafe_allow_html=True)
                         s_cols = st.columns(len(sdgs))
                         for sc, num in zip(s_cols, sdgs):
                             with sc:
                                 p = SDG_DIR / f"sdg_{num}.png"
                                 if p.exists():
-                                    st.image(str(p), use_container_width=True)
+                                    st.image(str(p), width=76)
                                 else:
                                     st.caption(f"SDG {num}")
 
-        st.markdown("<div style='height:18px;'></div>", unsafe_allow_html=True)
+        st.markdown("<div style='height:12px;'></div>", unsafe_allow_html=True)
         st.button("Classify another set of images", type="secondary", on_click=_reset_uploader)
 
 # --------------------------------------------------
