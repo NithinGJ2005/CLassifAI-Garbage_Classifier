@@ -1,6 +1,6 @@
 # ♻️ClassifAI: Smart Waste Classification System
 
-[![Streamlit App](https://static.streamlit.io/badges/streamlit_badge_black_white.svg)](https://classif-ai-a-garbage-classifier-app.streamlit.app/)
+[![Streamlit App](https://static.streamlit.io/badges/streamlit_badge_black_white.svg)](https://garbageclassifier-ai.streamlit.app/)
 [![Python](https://img.shields.io/badge/Python-3.10+-blue.svg)](https://www.python.org/)
 [![TensorFlow](https://img.shields.io/badge/TensorFlow-2.15+-orange.svg)](https://www.tensorflow.org/)
 [![Tests](https://img.shields.io/badge/Tests-Unit%20Suite%20Included-brightgreen.svg)](#running-unit-tests)
@@ -105,8 +105,8 @@ Evaluation plots ([Confusion Matrix](artifacts/models/confusion_matrix.png), [No
 
 ### 1. Clone the Repository
 ```bash
-git clone https://github.com/NithinGJ2005/CLassifAI.git
-cd CLassifAI
+git clone https://github.com/NithinGJ2005/CLassifAI-Garbage_Classifier.git
+cd CLassifAI-Garbage_Classifier
 ```
 
 ### 2. Create and Activate a Virtual Environment
@@ -280,7 +280,7 @@ Distributed under the **MIT License**. See [`LICENSE`](LICENSE) for more details
       <img src="https://img.shields.io/badge/GitHub-Profile-black?style=for-the-badge&logo=github" alt="GitHub Profile" />
     </a>
     &nbsp;
-    <a href="https://classif-ai-a-garbage-classifier-app.streamlit.app/" target="_blank">
+    <a href="https://garbageclassifier-ai.streamlit.app/" target="_blank">
       <img src="https://img.shields.io/badge/Live-Demo-FF4B4B?style=for-the-badge&logo=streamlit" alt="Live Demo" />
     </a>
   </p>
